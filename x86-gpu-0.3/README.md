@@ -6,8 +6,8 @@ Nothing is fetched from the internet while it runs.
 
 You need:
 
-- Windows 11 with WSL2 (Ubuntu 24.04) and Docker Engine inside Ubuntu, with the NVIDIA Container Toolkit (as for the
-  earlier install), or a Linux PC with the same
+- Windows 11 with WSL2 (Ubuntu 24.04) and Docker Engine 25 or later inside Ubuntu, with the NVIDIA Container Toolkit
+  (as for the earlier install), or a Linux PC with the same
 - an NVIDIA GPU with 20 GB or more (the models fit an RTX 4000 Ada 20 GB)
 - 32 GB RAM or more, and about 80 GB free disk in Ubuntu's home folder (the bundle is about 30 GB; delete it after
   step 2 to get that back)
