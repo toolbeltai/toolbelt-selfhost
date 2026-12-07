@@ -104,11 +104,19 @@ Make the fused views part of a workspace:
 ```sh
 cd ~/toolbelt-selfhost/x86-gpu-0.3
 ./register-tables.sh "Track fusion" track_fusion.track_identity track_fusion.fused_blind \
-  track_fusion.alert_zone_events track_fusion.alert_signal_loss track_fusion.alert_anomalous_flight track_fusion.zones
+  track_fusion.alert_zone_events track_fusion.alert_signal_loss track_fusion.alert_anomalous_flight \
+  track_fusion.zones track_fusion.sensors
 ```
 
-Then open the workspace "Track fusion" in the console and ask, or ask an agent connected to the workspace's MCP
-address (printed above) with `toolbelt_ask`:
+(An agent can do the same over the workspace's MCP address: `toolbelt_register_table` with `{"table": "track_fusion.fused_blind"}`,
+once per view. Admin → Public assets is for catalog entries; it doesn't add a table to a workspace.)
+
+Then tell the workspace the example's conventions: open the workspace "Track fusion" in the console, Overview → Add
+Metadata → Custom, name it "Track fusion conventions" and paste `~/track-fusion-demo/toolbelt/workspace-context.txt`.
+Without it the model reads "the last 10 minutes" against the wall clock (the data is a recorded run) and has to guess
+where the airfield is.
+
+Ask in the workspace's chat:
 
 1. Which tracks were seen by 3 or more sensors in the last 10 minutes?
 2. Which tracks entered a restricted or no-fly zone, and when?
@@ -116,8 +124,14 @@ address (printed above) with `toolbelt_ask`:
 4. What was the closest any drone came to a manned aircraft?
 5. Which drone stopped broadcasting Remote ID, and did radar keep tracking it?
 
-Each answer shows the SQL it ran; compare it with `sql/08_questions.sql`. To fuse your live ADS-B feed alongside the
-synthetic sensors, follow "Use your real ADS-B feed" in `~/track-fusion-demo/README.md`.
+Each answer shows the SQL it ran; the expected answers are in the "Ask about it with Toolbelt" section of
+`~/track-fusion-demo/README.md`, and `sql/08_questions.sql` computes them. On Toolbelt 0.3.38 with gemma4:26b on
+Ollama the chat answered all five correctly (25 s to under 2 minutes each). `toolbelt_ask` over MCP did not: Ollama
+turns the model's thinking on by default and this release doesn't turn it off, so it used its budget on reasoning and
+answered only question 2. Use the chat for these questions until a release fixes that.
+
+To fuse your live ADS-B feed alongside the synthetic sensors, follow "Use your real ADS-B feed" in
+`~/track-fusion-demo/README.md`.
 
 ## What Toolbelt keeps in your Kinetica
 

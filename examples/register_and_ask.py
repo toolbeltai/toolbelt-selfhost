@@ -14,8 +14,13 @@ from tb import Toolbelt
 
 async def main(table, question):
     async with Toolbelt("setup") as tb:
-        reg = await tb.call("toolbelt_register_table", kinetica_table=table,
-                            description="Live aircraft positions (ADS-B), one row per report")
+        desc = "Live aircraft positions (ADS-B), one row per report"
+        try:  # Toolbelt 0.3 names the argument `table`
+            reg = await tb.call("toolbelt_register_table", table=table, description=desc)
+        except RuntimeError as err:  # 0.2 called it `kinetica_table`
+            if "table" not in str(err):
+                raise
+            reg = await tb.call("toolbelt_register_table", kinetica_table=table, description=desc)
         print("registered:", json.dumps(reg)[:300])
         ans = await tb.call("toolbelt_ask", question=question)
         print(json.dumps(ans, indent=2)[:3000])
