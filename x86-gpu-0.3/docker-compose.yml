@@ -1,0 +1,273 @@
+# Toolbelt Light: one box, one command (ADR 16: laptops, demos and single-VM trials; not a production path).
+#   docker compose up -d                       Postgres (pgvector + PostGIS), the server and the MCP server
+#   docker compose --profile documents up -d   also the parser: layout, tables and OCR (scanned PDFs, images)
+#                                              (text, HTML, CSV, PDF text and Word, PowerPoint, Excel are read without it)
+#   add --profile tables                       also the fast lane for table loads, folders and workbook tables as
+#                                              datasets (the tables service, DuckDB)
+#   add --profile extractor                    also the extractor: entities and relations for the knowledge graph
+#                                              (apps/relex; its model is kept in a volume, see "extractor" below)
+# Then sign up at http://localhost:4780 and point agents at http://localhost:4781/mcp (ports few other tools use, so
+# this starts beside whatever else runs on the machine). Both listen on this machine only. To use other ports or reach
+# them from elsewhere, set TOOLBELT_PORT, TOOLBELT_MCP_PORT and TOOLBELT_BIND in `.env`, and set publicUrl and
+# mcpPublicUrl in toolbelt.config.json to the addresses people type (sign-in refuses pages from any other address). Behaviour is in toolbelt.config.json beside this file:
+# add a chat or embedding model there (any OpenAI-compatible URL, such as a local Ollama), then
+# `docker compose up -d --force-recreate server`. Without one the install runs and its capability cards say so.
+# Secrets are made on first start and kept in the `secrets` volume; `docker compose down -v` deletes them and all data.
+#
+# Settings in a `.env` file beside this one (all optional):
+#   TOOLBELT_VERSION=0.3.2          the release to run (default: the release this file came with)
+#   TOOLBELT_SERVER_IMAGE=...       another server image built on Toolbelt's, e.g. one with more plugins in it
+#   TOOLBELT_MODEL_API_KEY=...      only if your model endpoint wants a key
+#   TOOLBELT_BIND=0.0.0.0           the address the two ports listen on (default 127.0.0.1: this machine only)
+#   TOOLBELT_PORT=4780              the server's port on this machine (the web console and API)
+#   TOOLBELT_MCP_PORT=4781          the MCP server's port on this machine
+#   TOOLBELT_EXTRACTOR_DEVICE=cpu   the extractor on the CPU (default), or cuda with a GPU reservation added
+#   TOOLBELT_OFFLINE=1              the extractor never asks the Hugging Face hub: it loads its model from its volume
+#                                   only (filled once while online, or by an offline bundle)
+# More environment for the server (a plugin's own settings) goes in `server.env`, and files a plugin's settings point
+# to (a connection's secretFile) in the `secrets/` folder, seen by the server as /etc/toolbelt/secrets.
+
+x-locked: &locked # non-root, read-only root filesystem, no capabilities
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  init: # once per start: makes the secrets (first start only) and gives the file and model volumes to their users
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "0:0"
+    cap_add: [CHOWN] # root with no other capability: it can only create files it owns and hand them over
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        umask 077; s=/run/toolbelt
+        gen() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        if [ ! -s $$s/db-password ]; then
+          pw=$$(gen); printf %s "$$pw" > $$s/db-password
+          printf 'postgres://toolbelt:%s@postgres:5432/toolbelt' "$$pw" > $$s/database-url
+          for k in auth-secret service-secret encryption-key; do gen > $$s/$$k; done
+        fi
+        chown 999:999 $$s/db-password
+        chown 10001:10001 $$s/database-url $$s/auth-secret $$s/service-secret $$s/encryption-key /data/files /models
+    volumes: [secrets:/run/toolbelt, files:/data/files, extractor-models:/models]
+
+  postgres:
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "999:999" # the image's postgres user; the data volume starts out owned by it
+    command: [postgres, -c, password_encryption=scram-sha-256, -c, shared_preload_libraries=pg_stat_statements,
+      -c, idle_in_transaction_session_timeout=60000, -c, log_min_duration_statement=2000]
+    environment:
+      POSTGRES_USER: toolbelt
+      POSTGRES_DB: toolbelt
+      POSTGRES_PASSWORD_FILE: /run/toolbelt/db-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=trust
+    tmpfs: ["/var/run/postgresql:uid=999,gid=999", "/tmp:uid=999,gid=999"]
+    volumes: [data:/var/lib/postgresql, secrets:/run/toolbelt:ro]
+    healthcheck: # over TCP, so not ready while its first-start scripts run
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, toolbelt, -d, toolbelt]
+      interval: 2s
+      retries: 60
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  server: # API and sign-in; runs `toolbelt preflight` first and stops with each fix if something blocks
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for k in database-url auth-secret service-secret encryption-key; do
+          export "TOOLBELT_$$(echo $$k | tr a-z- A-Z_)=$$(cat /run/toolbelt/$$k)"
+        done
+        cfg=/etc/toolbelt/toolbelt.config.json
+        # With --profile documents the parser is running, with --profile tables the tables service: the server uses
+        # them (documents to the parser, table loads and workbooks to tables) and its cards say so.
+        # With --profile extractor the extractor: graphs get entities and relations from documents.
+        p=""; t=""; x=""; getent hosts parser >/dev/null && p=http://parser:3200; getent hosts tables >/dev/null && t=http://tables:3200
+        getent hosts extractor >/dev/null && x=http://extractor:8090
+        if [ -n "$$p$$t$$x" ]; then
+          P="$$p" T="$$t" X="$$x" bun -e 'const c = await Bun.file("/etc/toolbelt/toolbelt.config.json").json(); const { P, T, X } = process.env; if (P || T) c.parser ??= { use: "@toolbelt/parser-http", config: P ? { baseUrl: P, tablesUrl: T } : { baseUrl: T } }; if (X) c.extractor ??= { use: "@toolbelt/extractor-encoder", config: { baseUrl: X } }; await Bun.write("/tmp/toolbelt.config.json", JSON.stringify(c));'
+          cfg=/tmp/toolbelt.config.json
+        fi
+        bun dist/server/main.js preflight --config "$$cfg"
+        exec bun dist/server/main.js serve --config "$$cfg"
+    environment:
+      TOOLBELT_MODEL_API_KEY: ${TOOLBELT_MODEL_API_KEY:-} # only if your model endpoint wants a key
+    env_file: [{ path: ./server.env, required: false }] # needs Docker Compose 2.24 or later
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, ./secrets:/etc/toolbelt/secrets:ro, files:/data/files, secrets:/run/toolbelt:ro]
+    ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_PORT:-4780}:8080"]
+    extra_hosts: ["host.docker.internal:host-gateway"] # a model on this machine (Ollama) on Linux too
+    healthcheck:
+      test: [CMD, bun, -e, "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      retries: 90
+    depends_on:
+      postgres: { condition: service_healthy }
+      parser: { condition: service_healthy, required: false }
+      tables: { condition: service_started, required: false }
+      extractor: { condition: service_started, required: false } # not healthy: the server never waits on its model
+    restart: unless-stopped
+
+  mcp: # the MCP server agents connect to
+    image: ghcr.io/toolbeltai/toolbelt-mcp:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/mcp-gateway -listen :8000 -compiler /tmp/compiler.sock -compiler-cmd "/app/.venv/bin/python -m toolbelt_mcp.compiler.server --socket /tmp/compiler.sock --workers 2" -config /etc/toolbelt/toolbelt.config.json
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, secrets:/run/toolbelt:ro]
+    ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_MCP_PORT:-4781}:8000"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
+      interval: 2s
+      retries: 60
+    depends_on: { server: { condition: service_healthy } }
+    restart: unless-stopped
+
+  parser: # documents (apps/parser: Docling, a Kreuzberg fast lane, models in the image); only with --profile documents
+    profiles: [documents]
+    image: ghcr.io/toolbeltai/toolbelt-parser:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/.venv/bin/python -m toolbelt_parser.main serve --port 3200 --threads 4
+    tmpfs: ["/tmp:uid=10001,gid=10001,exec"] # the fast lane loads its PDF library from the temp directory
+    volumes: [secrets:/run/toolbelt:ro]
+    healthcheck:
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3200/health')"]
+      interval: 2s
+      retries: 60
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  tables: # table loads, folders and workbook tables (apps/tables, DuckDB); only with --profile tables
+    profiles: [tables]
+    image: ghcr.io/toolbeltai/toolbelt-tables:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/.venv/bin/python -m toolbelt_tables
+    tmpfs: ["/tmp:uid=10001,gid=10001"] # uploads, spill files and LibreOffice profiles
+    volumes: [secrets:/run/toolbelt:ro]
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  extractor: # entities and relations for the knowledge graph (apps/relex, GLiNER-relex); only with --profile extractor
+    # Its model (about 1.9 GB) is not in the image: the first start downloads it from the Hugging Face hub into the
+    # extractor-models volume, later starts read it from there. With TOOLBELT_OFFLINE=1 it never asks the hub.
+    profiles: [extractor]
+    image: ghcr.io/toolbeltai/toolbelt-relex:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    environment:
+      DEVICE: ${TOOLBELT_EXTRACTOR_DEVICE:-cpu}
+      HF_HOME: /models
+      HF_HUB_OFFLINE: ${TOOLBELT_OFFLINE:-0}
+      TRANSFORMERS_OFFLINE: ${TOOLBELT_OFFLINE:-0}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [extractor-models:/models]
+    healthcheck: # the model loads at start: a minute or two on a CPU, longer on a first start that downloads it
+      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
+      interval: 5s
+      start_period: 30m
+      retries: 12
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  # Back up and restore (deploy/README.md): pg_dump / pg_restore in the Postgres image, into the files volume.
+  #   docker compose --profile backup run --rm backup          both databases into the files volume, backups/<UTC time>/
+  #   docker compose stop server mcp
+  #   docker compose --profile restore run --rm restore-control    lists the backups
+  #   BACKUP=<name> docker compose --profile restore run --rm restore
+  #   docker compose up -d
+  # Into databases that hold data: add REPLACE=1. Nightly: a host cron line running the backup command above.
+  backup:
+    profiles: [backup]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001" # the files volume's owner
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-backup /data/files/backups
+    environment:
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files, secrets:/run/toolbelt:ro]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  restore-control: # checks the backup's sums and version, restores the control database
+    profiles: [restore]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        [ -n "$$BACKUP" ] || { toolbelt-restore list /data/files/backups; echo "set BACKUP to one of them"; exit 1; }
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-restore control "/data/files/backups/$$BACKUP"
+    environment:
+      BACKUP: ${BACKUP:-}
+      REPLACE: ${REPLACE:-}
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files:ro, secrets:/run/toolbelt:ro]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  restore-login: # the data plane's login and an empty database again (its password is sealed in the control database)
+    profiles: [restore]
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)" TOOLBELT_ENCRYPTION_KEY="$$(cat /run/toolbelt/encryption-key)"
+        exec bun dist/server/main.js backup-login --out /tmp --restore $${REPLACE:+--replace}
+    environment:
+      REPLACE: ${REPLACE:-}
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [secrets:/run/toolbelt:ro]
+    depends_on: { restore-control: { condition: service_completed_successfully } }
+
+  restore: # the data
+    profiles: [restore]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.38} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-restore data "/data/files/backups/$$BACKUP"
+    environment:
+      BACKUP: ${BACKUP:-}
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files:ro, secrets:/run/toolbelt:ro]
+    depends_on: { restore-login: { condition: service_completed_successfully } }
+
+volumes:
+  data:
+  files:
+  secrets:
+  extractor-models:
