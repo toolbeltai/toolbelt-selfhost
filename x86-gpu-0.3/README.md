@@ -155,20 +155,19 @@ remove their home directories, and `DROP DIRECTORY 'toolbelt' WITH OPTIONS ('rec
 Toolbelt's own records (accounts, workspaces, settings) are in a Postgres database on this PC (the `toolbelt_data`
 Docker volume). Back it up with `docker compose --profile backup run --rm backup`.
 
+## How people get to your existing schemas and tables
+
+Toolbelt signs in to Kinetica as `KINETICA_USER`, and gives each Toolbelt account and each workspace its own Kinetica
+user (above). Tables and views you already have reach Toolbelt when you register them in a workspace: in the console,
+with `./register-tables.sh`, or with `toolbelt_register_table` over the workspace's MCP address. They are read in
+place; nothing is copied. Registering checks that the account doing it can read the table in Kinetica (if it can't,
+Toolbelt says so: grant that account's Kinetica user read on it), then grants the workspace's Kinetica user read on
+it. Who can use a workspace, and so its tables, is set by sharing the workspace in Toolbelt.
+
 ## Restarting the PC
 
 Everything starts again on its own. Before restarting Windows, run `sudo systemctl stop docker` in Ubuntu. Don't use
 `docker compose stop` for this: containers you stop yourself stay stopped (`docker compose start` brings them back).
-
-## Optional: people sign in with their Kinetica accounts
-
-By default people have Toolbelt accounts. To let them sign in with their Kinetica username and password instead, and
-have their queries run as their own Kinetica user, your Kinetica needs external authentication with a handshake key
-(`enable_external_authentication = true` and `external_authentication_handshake_key` in its configuration, then a
-restart). Then in `toolbelt.config.json` add to the `kinetica` connection's `settings` `"actAs": "<KINETICA_USER>"`,
-put `{"password": "...", "handshakeKey": "..."}` in `secrets/kinetica.json`, add
-`"signin": {"use": "@toolbelt/signin-kinetica", "config": {"url": "<KINETICA_URL>", "secretFile": "/etc/toolbelt/secrets/kinetica.json"}}`,
-and run `docker compose up -d --force-recreate server`.
 
 ## If something fails
 
