@@ -250,4 +250,4 @@ rm -f /tmp/tb-signup.$$
 echo
 say "Up: http://${HOST_IP}:${TOOLBELT_PORT:-3080}  (sign in as ${TOOLBELT_ADMIN_USER:-admin})"
 echo "    Agents: http://${HOST_IP}:${TOOLBELT_MCP_PORT:-3100}/mcp with a token from the console (Connect)"
-echo "    The parser and the extractor finish loading in the background (docker compose ps). Next: ./smoke.sh"
+echo "    The parser and the extractor load their models on first use. Next: ./smoke.sh"
