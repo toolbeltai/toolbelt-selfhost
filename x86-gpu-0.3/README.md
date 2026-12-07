@@ -14,7 +14,8 @@ You need:
 - a fixed IPv4 address for the PC that stays when the network is unplugged
 - your Kinetica's address, and a Kinetica username and password for Toolbelt (admin, or a user allowed to create
   users, schemas and KiFS folders)
-- the offline bundle (`toolbelt-offline-x86-gpu-0.3`) and this folder, copied to the PC
+- this folder copied to the PC, and the offline bundle (`toolbelt-offline-x86-gpu-0.3`) unless the PC can reach the
+  internet while you install
 
 Nothing in your Kinetica's configuration changes, and it isn't restarted.
 
@@ -40,6 +41,9 @@ Tables of yours that 0.2 only registered are untouched either way. If 0.2 had an
 `toolbelt_user_admin` before installing 0.3: the new admin account uses a schema of that name.
 
 ## 2. Load the bundle (once)
+
+If this PC can reach the internet while you install, skip this step: `setup.sh` downloads the images and models once
+(about 30 GB), and after that nothing is fetched. Put the track fusion example in `~/track-fusion-demo` yourself (step 6).
 
 ```sh
 cd ~/toolbelt-selfhost
@@ -88,7 +92,8 @@ about over MCP, a PDF read and searched, and the knowledge graph. Each line says
 ## 6. Try the track fusion example
 
 Five synthetic sensors (radar, RF, EO/IR camera, Remote ID, ADS-B) watching one airfield, fused in Kinetica with plain
-SQL, then asked about in Toolbelt. The bundle put it in `~/track-fusion-demo`.
+SQL, then asked about in Toolbelt. The bundle put it in `~/track-fusion-demo` (without the bundle: `git clone
+https://github.com/toolbeltai/track-fusion-demo ~/track-fusion-demo`, and `pip install numpy` instead of `PYTHONPATH=.pylib`).
 
 ```sh
 cd ~/track-fusion-demo

@@ -5,7 +5,7 @@
 #   bundle-extras.sh <out-dir>
 set -euo pipefail
 OUT="${1:?usage: bundle-extras.sh <out-dir>}"
-FUSION_COMMIT=b4b0a518f84680b7ec5a2ce7449e0a452cdccc18
+FUSION_COMMIT=ca43c0e08acba012eb1e8e6b3e37b9db39571aa9
 NUMPY=2.5.5
 mkdir -p "$OUT/extras"
 curl -fsSL -o "$OUT/extras/track-fusion-demo.tar.gz" "https://github.com/toolbeltai/track-fusion-demo/archive/${FUSION_COMMIT}.tar.gz"
