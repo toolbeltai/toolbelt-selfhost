@@ -68,8 +68,8 @@ docker save ${SAVE_FLAGS[@]+"${SAVE_FLAGS[@]}"} -o "$OUT/images.tar" "${IMAGES[@
 
 for v in ${VOLS[@]+"${VOLS[@]}"}; do
   echo "==> Exporting volume $v"
-  docker run --rm --entrypoint sh -v "$v":/v:ro -v "$OUT":/out "$HELPER" \
-    -c "tar -C /v -cf '/out/vol-$v.tar' . && chown $(id -u):$(id -g) '/out/vol-$v.tar'"
+  # Streamed out, not written through a mount: the folder may be one Docker's daemon can't write (a network share).
+  docker run --rm --entrypoint tar -v "$v":/v:ro "$HELPER" -C /v -cf - . > "$OUT/vol-$v.tar"
 done
 
 # A profile's own extras (x86-gpu-0.3: the track fusion example and its numpy wheel), into extras/.

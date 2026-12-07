@@ -38,7 +38,7 @@ for f in "$B"/vol-*.tar; do
   case "$v" in *_*) labels=(--label "com.docker.compose.project=${v%%_*}" --label "com.docker.compose.volume=${v#*_}");; esac
   echo "==> Restoring volume $v"
   docker volume create ${labels[@]+"${labels[@]}"} "$v" >/dev/null
-  docker run --rm --entrypoint sh -v "$v":/v -v "$B":/in:ro "$HELPER" -c "tar -C /v -xf '/in/$(basename "$f")'"
+  docker run --rm -i --entrypoint tar -v "$v":/v "$HELPER" -C /v -xf - < "$f"
 done
 
 # Extras (x86-gpu-0.3): the track fusion example unpacked beside this repo, its numpy wheel unpacked for python3.

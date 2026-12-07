@@ -47,7 +47,7 @@ fi
 # --- Services -----------------------------------------------------------------------------------------------------
 for svc in postgres server mcp parser extractor; do
   st="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(docker compose ps -q "$svc" 2>/dev/null)" 2>/dev/null)"
-  case "$st" in "running healthy"|"running ") ok "$svc running" ;; "running starting") echo "wait  $svc still starting (the extractor loads its model for a few minutes)";; *) bad "$svc: ${st:-not running} (docker compose logs $svc)";; esac
+  case "$st" in "running healthy"|"running ") ok "$svc running" ;; "running starting") echo "wait  $svc still starting (the parser and the extractor load their models for a few minutes)";; *) bad "$svc: ${st:-not running} (docker compose logs $svc)";; esac
 done
 
 # --- Sign in ------------------------------------------------------------------------------------------------------
@@ -109,7 +109,9 @@ out += f"trailer\n<< /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n
 open(sys.argv[1], "wb").write(out)
 PY
 up="$(api POST "/api/namespace/$ns/upload" -F "file=@$T/runbook.pdf" -F name=Runbook)"
-echo "$up" | grep -q '"kind":"document"' && ok "PDF read ($(echo "$up" | j "d.get('parserPath','?')"), $(echo "$up" | j "d.get('chunks','?')") passage(s))" || bad "PDF upload: ${up:0:200}"
+if echo "$up" | grep -q '"kind":"document"'; then ok "PDF read ($(echo "$up" | j "d.get('parserPath','?')"), $(echo "$up" | j "d.get('chunks','?')") passage(s))"
+elif echo "$up" | grep -q '"status":"in_progress"'; then ok "PDF accepted, read in the background (the parser was busy)"
+else bad "PDF upload: ${up:0:200}"; fi
 hit=""; for _ in $(seq 1 30); do
   hit="$(api POST /api/query/document-search -H 'content-type: application/json' -d "{\"namespaceId\":\"$ns\",\"query\":\"what do I do when the transformer overheats\",\"k\":3}")"
   echo "$hit" | grep -q 'breaker B7' && break; sleep 5

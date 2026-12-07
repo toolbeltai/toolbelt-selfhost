@@ -9,7 +9,8 @@ You need:
 - Windows 11 with WSL2 (Ubuntu 24.04) and Docker Engine inside Ubuntu, with the NVIDIA Container Toolkit (as for the
   earlier install), or a Linux PC with the same
 - an NVIDIA GPU with 20 GB or more (the models fit an RTX 4000 Ada 20 GB)
-- 32 GB RAM or more, and about 60 GB free disk in Ubuntu's home folder
+- 32 GB RAM or more, and about 80 GB free disk in Ubuntu's home folder (the bundle is about 30 GB; delete it after
+  step 2 to get that back)
 - a fixed IPv4 address for the PC that stays when the network is unplugged
 - your Kinetica's address, and a Kinetica username and password for Toolbelt (admin, or a user allowed to create
   users, schemas and KiFS folders)
@@ -33,7 +34,7 @@ Kinetica's data. Your own Kinetica is not touched. If 0.2 used it, 0.2's data is
 - one schema per Toolbelt account, `toolbelt_user_<name>`, holding its uploaded tables, document passages, vectors and
   graphs: `DROP SCHEMA toolbelt_user_<name> CASCADE`
 - uploaded files, in each account's KiFS home directory (`~<name>`), one folder per workspace id: delete them in
-  Kinetica's Workbench file browser, or `DROP DIRECTORY '~<name>/<folder>'`
+  Kinetica's Workbench file browser, or `DROP DIRECTORY '~<name>/<folder>' WITH OPTIONS ('recursive' = 'true')`
 
 Tables of yours that 0.2 only registered are untouched either way. If 0.2 had an account named `admin`, drop
 `toolbelt_user_admin` before installing 0.3: the new admin account uses a schema of that name.
@@ -128,8 +129,8 @@ Signed in as `KINETICA_USER`, Toolbelt creates:
 - the KiFS directory `toolbelt` for uploaded files
 
 Tables you already have are only read, once you register them in a workspace. To remove everything Toolbelt made:
-drop those schemas, users and directories (`DROP SCHEMA toolbelt_user_<name> CASCADE`, `DROP USER tbu_<name>`,
-`DROP DIRECTORY 'toolbelt'`).
+drop them (`DROP SCHEMA toolbelt_user_<name> CASCADE`, `DROP USER tbu_<name>` and `DROP USER tbns_<id>`, which also
+remove their home directories, and `DROP DIRECTORY 'toolbelt' WITH OPTIONS ('recursive' = 'true')`).
 
 Toolbelt's own records (accounts, workspaces, settings) are in a Postgres database on this PC (the `toolbelt_data`
 Docker volume). Back it up with `docker compose --profile backup run --rm backup`.
