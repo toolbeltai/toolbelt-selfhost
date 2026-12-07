@@ -15,6 +15,21 @@ Pick the profile that matches your box. The only real difference is **where the 
 
 All four give the same Toolbelt.
 
+## Toolbelt 0.3 — x86-gpu-0.3
+
+**[x86-gpu-0.3](x86-gpu-0.3/)** runs Toolbelt 0.3 (the Enterprise image) on an x86 + NVIDIA GPU box against a
+Kinetica you already run: Ollama on the GPU with the same fitted models, the parser and the knowledge-graph extractor
+on the CPU, files in KiFS, fully offline with an offline bundle. Nothing in your Kinetica's configuration changes.
+
+```sh
+cd toolbelt-selfhost/x86-gpu-0.3
+cp .env.example .env   # your Kinetica's address and login, the admin password
+./setup.sh
+./smoke.sh
+```
+
+The profiles below run Toolbelt 0.2.
+
 ## Start here — x86-gpu (the common case)
 
 An x86 server or cloud instance with an NVIDIA GPU:

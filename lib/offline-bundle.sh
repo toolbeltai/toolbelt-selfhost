@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Package a working profile for a machine with no internet.
 #
-#   lib/offline-bundle.sh <profile> [out-dir]      e.g.  lib/offline-bundle.sh x86-gpu
+#   lib/offline-bundle.sh <profile> [out-dir]      e.g.  lib/offline-bundle.sh x86-gpu-0.3
 #
 # Run it on a connected machine with the same CPU architecture as the offline
 # one, after ./setup.sh (and ideally ./smoke.sh) passed there. It writes, to
@@ -9,6 +9,8 @@
 #
 #   images.tar      every image the profile runs (docker save), Ollama included
 #   vol-*.tar       the model volumes: Ollama's models, the relex encoder cache
+#                   (x86-gpu-0.3: the extractor's model cache)
+#   *.tar.gz        x86-gpu-0.3: the examples it points to (the track fusion demo), when present
 #   MANIFEST.txt    what is inside
 #   SHA256SUMS      checksums, verified by lib/offline-load.sh
 #
@@ -29,7 +31,7 @@ mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 PROJECT="$(docker compose config | sed -n 's/^name: //p' | head -1)"
-HELPER="$(docker compose config --images | grep -m1 '^postgres:')"   # small image with tar, used to copy volumes
+HELPER="$(docker compose config --images | grep -m1 -E '(^|/)(toolbelt-)?postgres:')"   # an image with tar, used to copy volumes
 PLATFORM="$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')"
 
 # Images: the compose file's, the GPU check image setup.sh runs, and Ollama's.
@@ -47,7 +49,7 @@ done
 
 # Model volumes. Only the ones that exist (a profile without Ollama has none).
 VOLS=()
-for v in ollama "${PROJECT}_relex-models"; do
+for v in ollama "${PROJECT}_relex-models" "${PROJECT}_extractor-models"; do
   docker volume inspect "$v" >/dev/null 2>&1 && VOLS+=("$v")
 done
 if docker ps --format '{{.Names}}' | grep -qx ollama; then
@@ -66,9 +68,12 @@ docker save ${SAVE_FLAGS[@]+"${SAVE_FLAGS[@]}"} -o "$OUT/images.tar" "${IMAGES[@
 
 for v in ${VOLS[@]+"${VOLS[@]}"}; do
   echo "==> Exporting volume $v"
-  docker run --rm --entrypoint sh -v "$v":/v:ro -v "$OUT":/out "$HELPER" \
-    -c "tar -C /v -cf '/out/vol-$v.tar' . && chown $(id -u):$(id -g) '/out/vol-$v.tar'"
+  # Streamed out, not written through a mount: the folder may be one Docker's daemon can't write (a network share).
+  docker run --rm --entrypoint tar -v "$v":/v:ro "$HELPER" -C /v -cf - . > "$OUT/vol-$v.tar"
 done
+
+# A profile's own extras (x86-gpu-0.3: the track fusion example and its numpy wheel), into extras/.
+[ -x bundle-extras.sh ] && ./bundle-extras.sh "$OUT"
 
 {
   echo "Toolbelt offline bundle"
@@ -91,7 +96,7 @@ done
 } > "$OUT/MANIFEST.txt"
 
 echo "==> Checksums"
-(cd "$OUT" && sha images.tar vol-*.tar > SHA256SUMS)
+(cd "$OUT" && sha images.tar vol-*.tar $(ls extras/* 2>/dev/null) > SHA256SUMS)
 echo
 cat "$OUT/MANIFEST.txt"
 echo
