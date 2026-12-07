@@ -35,7 +35,7 @@ if [ -z "${HOST_IP:-}" ]; then
   sed -i "s|^HOST_IP=.*|HOST_IP=${HOST_IP}|" .env
   echo "   HOST_IP=${HOST_IP} (from this machine; change it in .env if the browser uses another address)"
 fi
-[ -n "${KINETICA_URL:-}" ] && [ "${KINETICA_URL}" != http://192.0.2.10:9191 ] || die "set KINETICA_URL in .env"
+case "${KINETICA_URL:-}" in ""|*"<kinetica-host>"*) die "set KINETICA_URL in .env: an IP address or hostname this PC can reach (not localhost), e.g. http://10.1.2.3:9191" ;; esac
 [ -n "${KINETICA_PASSWORD:-}" ] || die "set KINETICA_PASSWORD in .env (the password of KINETICA_USER)"
 [ -n "${TOOLBELT_ADMIN_PASSWORD:-}" ] || die "set TOOLBELT_ADMIN_PASSWORD in .env (Toolbelt's first admin account)"
 case "$KINETICA_URL" in *//localhost*|*//127.*) die "KINETICA_URL must be an address the containers reach (the PC's address), not localhost" ;; esac
@@ -209,6 +209,32 @@ json.dump(c, open("toolbelt.config.json", "w"), indent=2)
 PY
   chmod 644 toolbelt.config.json
 fi
+# Kinetica logins (optional): with KINETICA_HANDSHAKE_KEY in .env, people sign in with their Kinetica username and
+# password and their queries run as their own Kinetica user. Synced from .env on every run, so adding or removing the
+# key and running setup.sh again is all it takes; the server restarts when this changes.
+signin_changed="$(KEY="${KINETICA_HANDSHAKE_KEY:-}" python3 - <<'PY'
+import json, os
+e = os.environ; key = e["KEY"].strip()
+sec = json.load(open("secrets/kinetica.json")); c = json.load(open("toolbelt.config.json"))
+sin = json.load(open("secrets/signin.json")) if os.path.exists("secrets/signin.json") else {}
+before = json.dumps([sec, c, sin], sort_keys=True)
+conn = c["connections"]["kinetica"]["settings"]
+if key:
+    sec["handshakeKey"] = key
+    conn["actAs"] = e.get("KINETICA_USER") or "admin"
+    sin = {"handshakeKey": key} # the sign-in plugin reads only its own secret settings, so it gets a file of its own
+    c["signin"] = {"use": "@toolbelt/signin-kinetica", "config": {"url": e["KINETICA_URL"], "secretFile": "/etc/toolbelt/secrets/signin.json"}}
+else:
+    sec.pop("handshakeKey", None); conn.pop("actAs", None); c.pop("signin", None); sin = {}
+if json.dumps([sec, c, sin], sort_keys=True) != before:
+    json.dump(sec, open("secrets/kinetica.json", "w")); json.dump(c, open("toolbelt.config.json", "w"), indent=2)
+    if sin: json.dump(sin, open("secrets/signin.json", "w"))
+    elif os.path.exists("secrets/signin.json"): os.remove("secrets/signin.json")
+    print("yes")
+PY
+)"
+[ -f secrets/signin.json ] && chmod 644 secrets/signin.json
+if [ -n "${KINETICA_HANDSHAKE_KEY:-}" ]; then echo "   sign-in: Kinetica logins (handshake key set)"; else echo "   sign-in: Toolbelt accounts"; fi
 # server.env: the licence key (licence.key beside this file) and a model key other than Ollama's placeholder.
 {
   [ -s licence.key ] && echo "TOOLBELT_LICENSE_KEY=$(tr -d ' \r\n' < licence.key)"
@@ -232,6 +258,7 @@ fi
 
 say "Starting Toolbelt ${TOOLBELT_VERSION} (images already on this PC are used as they are)"
 docker compose up -d --pull missing
+[ -n "$signin_changed" ] && [ -n "$(docker compose ps -q server)" ] && docker compose up -d --force-recreate --no-deps server >/dev/null
 printf '   waiting for the server'
 for _ in $(seq 1 120); do
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q server)" 2>/dev/null)" = healthy ] && break; printf .; sleep 5
@@ -250,4 +277,4 @@ rm -f /tmp/tb-signup.$$
 echo
 say "Up: http://${HOST_IP}:${TOOLBELT_PORT:-3080}  (sign in as ${TOOLBELT_ADMIN_USER:-admin})"
 echo "    Agents: http://${HOST_IP}:${TOOLBELT_MCP_PORT:-3100}/mcp with a token from the console (Connect)"
-echo "    The parser and the extractor finish loading in the background (docker compose ps). Next: ./smoke.sh"
+echo "    The parser and the extractor load their models on first use. Next: ./smoke.sh"

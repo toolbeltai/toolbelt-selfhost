@@ -19,6 +19,13 @@ You need:
 
 Nothing in your Kinetica's configuration changes, and it isn't restarted.
 
+**Coming from 0.2: signing in is different.** By default people sign in with Toolbelt accounts: `admin` with the
+password from `.env`, and others you invite in Admin → Users. Your Kinetica username and password go in `.env` once
+(`KINETICA_USER`, `KINETICA_PASSWORD`: the login you used with 0.2, if it may create users and schemas), and Toolbelt
+uses them to reach Kinetica. If people signed in with their Kinetica logins in 0.2, that is one `.env` line
+(step 3, "Sign in with Kinetica logins"). Existing tables don't appear by themselves: register them in a workspace
+(step 5).
+
 ## 1. Remove the earlier Toolbelt (0.2)
 
 Skip this on a PC that never had it. In the old `toolbelt-selfhost/x86-gpu` folder:
@@ -60,16 +67,37 @@ cp .env.example .env
 nano .env
 ```
 
-Set these and save:
+Set these and save (the values in `<…>` are yours):
 
-| Setting | What |
-|---|---|
-| `KINETICA_URL` | your Kinetica, e.g. `http://192.0.2.10:9191` (the PC's address if it runs on this PC; not `localhost`) |
-| `KINETICA_USER`, `KINETICA_PASSWORD` | the Kinetica login Toolbelt uses |
-| `TOOLBELT_ADMIN_PASSWORD` | the password of Toolbelt's first admin account (`admin`) |
-| `HOST_IP` | the PC's fixed address (blank: the first address of the PC) |
+```sh
+KINETICA_URL=http://<kinetica-host>:9191   # your Kinetica: an IP address or hostname this PC can reach; not localhost
+KINETICA_USER=<kinetica-user>              # the login you used with 0.2, if it may create users and schemas (default admin)
+KINETICA_PASSWORD=<kinetica-password>
+TOOLBELT_ADMIN_PASSWORD=<choose-one>       # the password of Toolbelt's admin account (admin)
+HOST_IP=                                   # this PC's fixed address; blank: its first address
+KINETICA_HANDSHAKE_KEY=                    # only to sign in with Kinetica logins, as in 0.2 (below)
+TOOLBELT_VERSION=0.3.40                    # pinned; change it to update ("Versions and updating")
+```
 
-If you have a Toolbelt licence key, save it as `licence.key` in this folder (or paste it later in Admin → Licence).
+Everything else in `.env` can stay as it is.
+
+If you have a Toolbelt licence key, save it as `licence.key` in this folder, beside `.env` (or paste it later in
+Admin → Licence). Without one nothing is locked out: everything in this guide works, the Kinetica sign-in below too.
+The key turns on adding and changing agent control rules.
+
+### Optional: sign in with Kinetica logins, as in 0.2
+
+Then people sign in with their Kinetica username and password, and their queries run as their own Kinetica user, so
+Kinetica's grants apply: a table their Kinetica user can't read can't be registered or queried.
+
+- **If 0.2 already let people sign in with their Kinetica logins:** your Kinetica already has this. Change nothing in
+  Kinetica and don't restart it. Put its handshake key in `.env` as `KINETICA_HANDSHAKE_KEY` and run `./setup.sh`.
+- **Only if it isn't on yet:** in Kinetica's own configuration file, `gpudb.conf` (it belongs to Kinetica, not to
+  Toolbelt), set `enable_external_authentication = true` and `external_authentication_handshake_key = <key>`, restart
+  Kinetica, then set `KINETICA_HANDSHAKE_KEY` as above.
+
+The `admin` account keeps signing in with its Toolbelt password. To go back to Toolbelt accounts only, empty
+`KINETICA_HANDSHAKE_KEY` and run `./setup.sh` again.
 
 ## 4. Install and start
 
@@ -84,10 +112,37 @@ about over MCP, a PDF read and searched, and the knowledge graph. Each line says
 
 ## 5. Use it
 
-- Open `http://<HOST_IP>:3080` and sign in as `admin`. Invite people in Admin → Users.
+- Open `http://<HOST_IP>:3080` and sign in: as `admin` with the password from `.env`, or with a Kinetica login if you
+  set that up in step 3. Invite people in Admin → Users.
+- Register your own tables in a workspace (below), then ask about them in the workspace's chat or from an agent.
 - Agents connect to `http://<HOST_IP>:3100/mcp` (or a workspace's own `/ns/<workspace id>/mcp`) with a token
   from the console (Connect).
 - Admin → Health shows every part; Admin → Licence shows the licence key.
+
+### Your existing schemas and tables
+
+Toolbelt signs in to Kinetica as `KINETICA_USER` and gives each Toolbelt account its own Kinetica user, `tbu_<name>`
+(`tbu_admin` for `admin`), and each workspace one, `tbns_<id>`. Tables and views you already have reach Toolbelt when
+you register them in a workspace; they are read in place and nothing is copied:
+
+```sh
+./register-tables.sh "<workspace name>" <schema>.<table> [<schema>.<table> ...]
+```
+
+It makes the workspace if needed and registers each table as `admin`. In the console or over MCP
+(`toolbelt_register_table`), the account doing it must be able to read the table in Kinetica. If your Kinetica has
+authorization on, it can't until you grant it, and Toolbelt answers "was not found, or this account can't read it".
+Grant it in Kinetica as `KINETICA_USER`, one table or a whole schema (`register-tables.sh` does the first for
+`admin` itself):
+
+```sql
+GRANT SELECT ON TABLE <schema>.<table> TO tbu_admin;
+GRANT SELECT ON <schema>.* TO tbu_admin;
+```
+
+Registering then grants the workspace's Kinetica user read on the table, so people you share the workspace with can
+query it. Who can use a workspace, and so its tables, is set by sharing it in Toolbelt. (With Kinetica logins, each
+person's own Kinetica user needs the grant instead.)
 
 ## 6. Try the track fusion example
 
@@ -97,7 +152,7 @@ https://github.com/toolbeltai/track-fusion-demo ~/track-fusion-demo`, and `pip i
 
 ```sh
 cd ~/track-fusion-demo
-export KINETICA_URL=http://192.0.2.10:9191 KINETICA_USER=admin KINETICA_PASSWORD='...'   # as in .env
+export KINETICA_URL=http://<kinetica-host>:9191 KINETICA_USER=admin KINETICA_PASSWORD='...'   # as in .env
 PYTHONPATH=.pylib python3 generate.py          # 30 minutes of sensor data, about 77,500 rows
 python3 load.py                                # schema track_fusion: tables, views, fusion, alerts (about a minute)
 python3 run_sql.py experiments/refresh_all.sql # wait for the fused views before trusting answers
@@ -114,7 +169,8 @@ cd ~/toolbelt-selfhost/x86-gpu-0.3
 ```
 
 (An agent can do the same over the workspace's MCP address: `toolbelt_register_table` with `{"table": "track_fusion.fused_blind"}`,
-once per view. Admin → Public assets is for catalog entries; it doesn't add a table to a workspace.)
+once per view, after `GRANT SELECT ON track_fusion.* TO tbu_admin` if your Kinetica has authorization on (step 5).
+Admin → Public assets is for catalog entries; it doesn't add a table to a workspace.)
 
 Then tell the workspace the example's conventions: open the workspace "Track fusion" in the console, Overview → Add
 Metadata → Custom, name it "Track fusion conventions" and paste `~/track-fusion-demo/toolbelt/workspace-context.txt`.
@@ -155,20 +211,23 @@ remove their home directories, and `DROP DIRECTORY 'toolbelt' WITH OPTIONS ('rec
 Toolbelt's own records (accounts, workspaces, settings) are in a Postgres database on this PC (the `toolbelt_data`
 Docker volume). Back it up with `docker compose --profile backup run --rm backup`.
 
+## Versions and updating
+
+`.env` pins the version (`TOOLBELT_VERSION=0.3.40`). Toolbelt stays on that version until you change it; nothing
+updates by itself. The version in this repository's `.env.example` is the tested one.
+
+- **Update, online:** `git pull` in `~/toolbelt-selfhost` (or unpack the new kit over it), set `TOOLBELT_VERSION` in
+  `.env` to the new release, run `./setup.sh` (it pulls the images, keeps `.env` and your data, and updates the
+  database), then `./smoke.sh`.
+- **Update, offline:** the same, after loading the new offline bundle with `lib/offline-load.sh`.
+- **Before updating, back up:** `docker compose --profile backup run --rm backup` (into the `files` volume,
+  `backups/<UTC time>/`). An update can change Toolbelt's database, so going back to an older version isn't tested:
+  restore the backup instead (the commands are at the backup service in `docker-compose.yml`).
+
 ## Restarting the PC
 
 Everything starts again on its own. Before restarting Windows, run `sudo systemctl stop docker` in Ubuntu. Don't use
 `docker compose stop` for this: containers you stop yourself stay stopped (`docker compose start` brings them back).
-
-## Optional: people sign in with their Kinetica accounts
-
-By default people have Toolbelt accounts. To let them sign in with their Kinetica username and password instead, and
-have their queries run as their own Kinetica user, your Kinetica needs external authentication with a handshake key
-(`enable_external_authentication = true` and `external_authentication_handshake_key` in its configuration, then a
-restart). Then in `toolbelt.config.json` add to the `kinetica` connection's `settings` `"actAs": "<KINETICA_USER>"`,
-put `{"password": "...", "handshakeKey": "..."}` in `secrets/kinetica.json`, add
-`"signin": {"use": "@toolbelt/signin-kinetica", "config": {"url": "<KINETICA_URL>", "secretFile": "/etc/toolbelt/secrets/kinetica.json"}}`,
-and run `docker compose up -d --force-recreate server`.
 
 ## If something fails
 

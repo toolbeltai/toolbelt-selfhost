@@ -1,6 +1,30 @@
 # Self-hosting Toolbelt
 
-Run the whole Toolbelt stack on **your own hardware**, in one command — the UI, the agent (MCP) endpoint, the data plane, document parsing, and a knowledge graph.
+Run Toolbelt on your own hardware with Docker: the web console and API, the agent (MCP) endpoint, document parsing,
+the knowledge-graph extractor and the language models.
+
+## Start here: Toolbelt 0.3 with your own Kinetica
+
+**[x86-gpu-0.3](x86-gpu-0.3/)** runs Toolbelt 0.3 on one x86 PC or server with an NVIDIA GPU, against a Kinetica you
+already run. Ollama runs the models on the GPU; the parser and the knowledge-graph extractor run on the CPU; files go
+to KiFS. It installs online, or fully offline from an offline bundle. Nothing in your Kinetica's configuration changes.
+
+```sh
+git clone https://github.com/toolbeltai/toolbelt-selfhost
+cd toolbelt-selfhost/x86-gpu-0.3
+cp .env.example .env   # your Kinetica's address and login, the admin password
+./setup.sh
+./smoke.sh
+```
+
+Full walkthrough, including removing an earlier 0.2 install and a worked example: **[x86-gpu-0.3/README.md](x86-gpu-0.3/README.md)**.
+
+To move to a newer 0.3 release: `git pull`, set `TOOLBELT_VERSION` in `.env` (setup.sh never rewrites it), then
+`./setup.sh`, which keeps your data and runs migrations.
+
+## Toolbelt 0.2 (older version)
+
+These profiles run Toolbelt 0.2. New installs should use 0.3 above.
 
 Pick the profile that matches your box. The only real difference is **where the language model runs.**
 
@@ -15,22 +39,7 @@ Pick the profile that matches your box. The only real difference is **where the 
 
 All four give the same Toolbelt.
 
-## Toolbelt 0.3 — x86-gpu-0.3
-
-**[x86-gpu-0.3](x86-gpu-0.3/)** runs Toolbelt 0.3 (the Enterprise image) on an x86 + NVIDIA GPU box against a
-Kinetica you already run: Ollama on the GPU with the same fitted models, the parser and the knowledge-graph extractor
-on the CPU, files in KiFS, fully offline with an offline bundle. Nothing in your Kinetica's configuration changes.
-
-```sh
-cd toolbelt-selfhost/x86-gpu-0.3
-cp .env.example .env   # your Kinetica's address and login, the admin password
-./setup.sh
-./smoke.sh
-```
-
-The profiles below run Toolbelt 0.2.
-
-## Start here — x86-gpu (the common case)
+### x86-gpu (0.2)
 
 An x86 server or cloud instance with an NVIDIA GPU:
 
@@ -41,9 +50,9 @@ cd toolbelt-selfhost/x86-gpu
 ./smoke.sh          # prove it end to end: services, login, data, docling, encoder, embeddings, agent
 ```
 
-Then open `http://<HOST_IP>:3080` (admin / Admin123!). Full walkthrough: **[x86-gpu/README.md](x86-gpu/README.md)**.
+Then open `http://<HOST_IP>:3080`. Full walkthrough: **[x86-gpu/README.md](x86-gpu/README.md)**.
 
-## Upgrading
+### Upgrading 0.2
 
 ```sh
 git pull
