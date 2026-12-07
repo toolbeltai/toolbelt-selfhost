@@ -6,6 +6,7 @@
 #                                              datasets (the tables service, DuckDB)
 #   add --profile extractor                    also the extractor: entities and relations for the knowledge graph
 #                                              (apps/relex; its model is kept in a volume, see "extractor" below)
+# Docker Engine 25 or later and Docker Compose 2.24 or later.
 # Then sign up at http://localhost:4780 and point agents at http://localhost:4781/mcp (ports few other tools use, so
 # this starts beside whatever else runs on the machine). Both listen on this machine only. To use other ports or reach
 # them from elsewhere, set TOOLBELT_PORT, TOOLBELT_MCP_PORT and TOOLBELT_BIND in `.env`, and set publicUrl and
@@ -24,13 +25,25 @@
 #   TOOLBELT_EXTRACTOR_DEVICE=cpu   the extractor on the CPU (default), or cuda with a GPU reservation added
 #   TOOLBELT_OFFLINE=1              the extractor never asks the Hugging Face hub: it loads its model from its volume
 #                                   only (filled once while online, or by an offline bundle)
+#   TOOLBELT_COMPILER_WORKERS=2     SQL compiler processes in the MCP server (about 40 MB each)
 # More environment for the server (a plugin's own settings) goes in `server.env`, and files a plugin's settings point
 # to (a connection's secretFile) in the `secrets/` folder, seen by the server as /etc/toolbelt/secrets.
 
-x-locked: &locked # non-root, read-only root filesystem, no capabilities
+x-locked: &locked # non-root, read-only root filesystem, no capabilities, logs rotated (at most 30 MB per container)
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+# Health checks cost next to nothing: bash asks the service's own health path over /dev/tcp (no Python or Bun started
+# per check), every 30 s once healthy and every second while starting, so whatever waits on it starts within a second.
+# start_interval needs Docker Engine 25 or later: Compose 2.x refuses the file on an older engine.
+x-probe: &probe 'exec 3<>/dev/tcp/127.0.0.1/$$0 && printf "GET $$1 HTTP/1.0\r\n\r\n" >&3 && read -r l <&3 && [[ $$l == *" 200 "* ]]'
+x-health: &health
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_interval: 1s
 
 services:
   init: # once per start: makes the secrets (first start only) and gives the file and model volumes to their users
@@ -66,9 +79,9 @@ services:
     tmpfs: ["/var/run/postgresql:uid=999,gid=999", "/tmp:uid=999,gid=999"]
     volumes: [data:/var/lib/postgresql, secrets:/run/toolbelt:ro]
     healthcheck: # over TCP, so not ready while its first-start scripts run
+      <<: *health
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, toolbelt, -d, toolbelt]
-      interval: 2s
-      retries: 60
+      start_period: 2m
     depends_on: { init: { condition: service_completed_successfully } }
     restart: unless-stopped
 
@@ -101,10 +114,7 @@ services:
     volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, ./secrets:/etc/toolbelt/secrets:ro, files:/data/files, secrets:/run/toolbelt:ro]
     ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_PORT:-4780}:8080"]
     extra_hosts: ["host.docker.internal:host-gateway"] # a model on this machine (Ollama) on Linux too
-    healthcheck:
-      test: [CMD, bun, -e, "fetch('http://127.0.0.1:8080/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 2s
-      retries: 90
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8080", /readyz], start_period: 5m } # migrations run first
     depends_on:
       postgres: { condition: service_healthy }
       parser: { condition: service_healthy, required: false }
@@ -120,14 +130,11 @@ services:
     command:
       - |
         export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
-        exec /app/mcp-gateway -listen :8000 -compiler /tmp/compiler.sock -compiler-cmd "/app/.venv/bin/python -m toolbelt_mcp.compiler.server --socket /tmp/compiler.sock --workers 2" -config /etc/toolbelt/toolbelt.config.json
+        exec /app/mcp-gateway -listen :8000 -compiler /tmp/compiler.sock -compiler-cmd "/app/.venv/bin/python -m toolbelt_mcp.compiler.server --socket /tmp/compiler.sock --workers ${TOOLBELT_COMPILER_WORKERS:-2}" -config /etc/toolbelt/toolbelt.config.json
     tmpfs: ["/tmp:uid=10001,gid=10001"]
     volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, secrets:/run/toolbelt:ro]
     ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_MCP_PORT:-4781}:8000"]
-    healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz')"]
-      interval: 2s
-      retries: 60
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8000", /readyz], start_period: 2m }
     depends_on: { server: { condition: service_healthy } }
     restart: unless-stopped
 
@@ -143,10 +150,7 @@ services:
         exec /app/.venv/bin/python -m toolbelt_parser.main serve --port 3200 --threads 4
     tmpfs: ["/tmp:uid=10001,gid=10001,exec"] # the fast lane loads its PDF library from the temp directory
     volumes: [secrets:/run/toolbelt:ro]
-    healthcheck:
-      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3200/health')"]
-      interval: 2s
-      retries: 60
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "3200", /health], start_period: 5m }
     depends_on: { init: { condition: service_completed_successfully } }
     restart: unless-stopped
 
@@ -180,11 +184,8 @@ services:
       HF_HUB_DISABLE_TELEMETRY: "1"
     tmpfs: ["/tmp:uid=10001,gid=10001"]
     volumes: [extractor-models:/models]
-    healthcheck: # the model loads at start: a minute or two on a CPU, longer on a first start that downloads it
-      test: [CMD, /app/.venv/bin/python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
-      interval: 5s
-      start_period: 30m
-      retries: 12
+    # The model loads at start: a minute or two on a CPU, longer on a first start that downloads it.
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8090", /health], start_period: 30m }
     depends_on: { init: { condition: service_completed_successfully } }
     restart: unless-stopped
 

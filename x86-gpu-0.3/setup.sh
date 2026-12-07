@@ -19,6 +19,11 @@ command -v python3 >/dev/null || die "python3 not found"
 cv="$(docker compose version --short 2>/dev/null || echo 0)"
 python3 -c 'import sys; v=[int(x) for x in sys.argv[1].lstrip("v").split(".")[:2]]; sys.exit(0 if v >= [2,24] else 1)' "$cv" 2>/dev/null \
   || die "Docker Compose 2.24 or later is needed (this is $cv)"
+# The health checks probe every second while a service starts (start_interval): Compose 2.x refuses that on an older
+# engine, and a newer Compose would fall back to one probe every 30 s, so each service would wait up to 30 s longer.
+ev="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo 0)"
+python3 -c 'import sys; sys.exit(0 if int(sys.argv[1].split(".")[0]) >= 25 else 1)' "$ev" 2>/dev/null \
+  || die "Docker Engine 25 or later is needed (this is $ev)"
 
 # --- .env ---------------------------------------------------------------------------------------------------------
 [ -f .env ] || { cp .env.example .env; chmod 600 .env; die "wrote .env from .env.example: set KINETICA_URL, KINETICA_PASSWORD and TOOLBELT_ADMIN_PASSWORD in it, then run ./setup.sh again"; }
@@ -77,6 +82,8 @@ if [ "${LOCAL_OLLAMA:-true}" = true ]; then
   # KEEP_ALIVE=-1: a loaded model stays on the GPU (no cold load per question).
   OLLAMA_ENV=(-e OLLAMA_CONTEXT_LENGTH=65536 -e OLLAMA_FLASH_ATTENTION=1
               -e OLLAMA_KV_CACHE_TYPE=q8_0 -e OLLAMA_KEEP_ALIVE=-1)
+  # Its log rotated like Toolbelt's containers: at most 30 MB.
+  OLLAMA_LOG=(--log-driver json-file --log-opt max-size=10m --log-opt max-file=3)
   if docker ps -a --format '{{.Names}}' | grep -qx ollama; then
     have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' ollama)"
     vol="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/root/.ollama"}}{{.Name}}{{end}}{{end}}' ollama)"
@@ -84,12 +91,13 @@ if [ "${LOCAL_OLLAMA:-true}" = true ]; then
       [ "$e" = -e ] && continue
       grep -qxF -- "$e" <<<"$have" || { stale=1; break; }
     done
+    [ -n "$(docker inspect -f '{{index .HostConfig.LogConfig.Config "max-size"}}' ollama)" ] || stale=1
     if [ -n "${stale:-}" ] && [ "$vol" != ollama ]; then
       echo "!! The existing 'ollama' container keeps its models outside the 'ollama' volume,"
       echo "   so it is left as is. Recreate it yourself with the settings above to use long context."
       docker start ollama >/dev/null 2>&1 || true
     elif [ -n "${stale:-}" ]; then
-      echo "   recreating Ollama with the long-context settings (models stay in the 'ollama' volume)…"
+      echo "   recreating Ollama with the long-context settings and a rotated log (models stay in the 'ollama' volume)…"
       docker rm -f ollama >/dev/null
     else
       docker start ollama >/dev/null 2>&1 || true        # exists (running or stopped) → ensure up
@@ -97,7 +105,7 @@ if [ "${LOCAL_OLLAMA:-true}" = true ]; then
   fi
   if ! docker ps -a --format '{{.Names}}' | grep -qx ollama; then
     echo "   starting Ollama…"
-    docker run -d --name ollama --restart unless-stopped --gpus all "${OLLAMA_ENV[@]}" \
+    docker run -d --name ollama --restart unless-stopped --gpus all "${OLLAMA_ENV[@]}" "${OLLAMA_LOG[@]}" \
       -p 11434:11434 -v ollama:/root/.ollama "${OLLAMA_IMAGE}" >/dev/null
   fi
   printf '   waiting for Ollama'                          # ready before we pull
@@ -112,26 +120,25 @@ if [ "${LOCAL_OLLAMA:-true}" = true ]; then
     fi
   done
 
-  # Fit both models onto a card under 30 GB (a 20 GB RTX 4000 Ada, a 24 GB A10G).
-  # As pulled they take 21,498 MiB (measured, A10G) and the embedder spills onto the CPU:
-  # - the embedder gets Ollama's long context (40,960 tokens, its maximum), ~3 GB
-  #   of cache for chunks of a few hundred tokens: give it 8,192;
-  # - the chat model's vision projector holds ~1.3 GB of VRAM; Toolbelt sends it
-  #   text only, so drop it.
-  # That brings both to 19,120 MiB, 100% on the GPU. The models keep their names, so
-  # .env and Admin -> Settings don't change. Re-runs skip models already fitted;
-  # a later `ollama pull` of either tag undoes it until setup.sh runs again.
+  unload(){ curl -fsS http://localhost:11434/api/generate -d "{\"model\":\"$1\",\"keep_alive\":0}" >/dev/null 2>&1 || true; }
+  # The embedder gets a 4,096-token context on every machine. As pulled it takes Ollama's long context (40,960 tokens,
+  # its maximum): ~3 GB of cache for passages the server caps at 4,000 characters, which is at most ~4,000 tokens
+  # (measured: numbers or ids, one token a character; prose is ~800). 4,096 holds the longest whole. The model keeps
+  # its name, so .env and Admin -> Settings don't change. A later `ollama pull` of the tag undoes it until setup.sh
+  # runs again.
+  # Captured first: `docker exec … | grep -q` fails under pipefail when grep stops early.
+  emb_params="$(docker exec ollama ollama show --parameters "${SLM_EMBED_MODEL}" 2>/dev/null || true)"
+  if ! grep -Eq '^num_ctx +4096$' <<<"${emb_params}"; then
+    echo "   fitting ${SLM_EMBED_MODEL}: 4,096-token context…"
+    unload "${SLM_EMBED_MODEL}"
+    docker exec ollama sh -c "printf 'FROM %s\nPARAMETER num_ctx 4096\n' '${SLM_EMBED_MODEL}' > /tmp/fit.mf && ollama create '${SLM_EMBED_MODEL}' -f /tmp/fit.mf" >/dev/null
+  fi
+  # On a card under 30 GB (a 20 GB RTX 4000 Ada, a 24 GB A10G) the chat model's vision projector (~1.3 GB of VRAM)
+  # would push the embedder onto the CPU; Toolbelt sends it text only, so drop it. With the embedder fitted both take
+  # ~19 GB, 100% on the GPU. Re-runs skip a model already fitted.
   VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc '0-9')"
   if [ -n "${VRAM_MIB}" ] && [ "${VRAM_MIB}" -lt 30000 ]; then
-    unload(){ curl -fsS http://localhost:11434/api/generate -d "{\"model\":\"$1\",\"keep_alive\":0}" >/dev/null 2>&1 || true; }
-    # Captured first: `docker exec … | grep -q` fails under pipefail when grep stops early.
-    emb_params="$(docker exec ollama ollama show --parameters "${SLM_EMBED_MODEL}" 2>/dev/null || true)"
     chat_info="$(docker exec ollama ollama show "${SLM_CHAT_MODEL}" 2>/dev/null || true)"
-    if ! grep -q '^num_ctx' <<<"${emb_params}"; then
-      echo "   fitting ${SLM_EMBED_MODEL} to this GPU (${VRAM_MIB} MiB): 8,192-token context…"
-      unload "${SLM_EMBED_MODEL}"
-      docker exec ollama sh -c "printf 'FROM %s\nPARAMETER num_ctx 8192\n' '${SLM_EMBED_MODEL}' > /tmp/fit.mf && ollama create '${SLM_EMBED_MODEL}' -f /tmp/fit.mf" >/dev/null
-    fi
     if grep -q '^  Projector' <<<"${chat_info}"; then
       echo "   fitting ${SLM_CHAT_MODEL} to this GPU (${VRAM_MIB} MiB): text only, without the vision projector (a minute or two)…"
       unload "${SLM_CHAT_MODEL}"
