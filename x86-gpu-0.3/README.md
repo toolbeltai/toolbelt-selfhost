@@ -116,7 +116,8 @@ Metadata → Custom, name it "Track fusion conventions" and paste `~/track-fusio
 Without it the model reads "the last 10 minutes" against the wall clock (the data is a recorded run) and has to guess
 where the airfield is.
 
-Ask in the workspace's chat:
+Ask in the workspace's chat, or from an agent over the workspace's MCP address with `toolbelt_ask` (both work; the
+chat shows each step, `toolbelt_ask` returns the answer and its SQL in one call):
 
 1. Which tracks were seen by 3 or more sensors in the last 10 minutes?
 2. Which tracks entered a restricted or no-fly zone, and when?
@@ -125,10 +126,10 @@ Ask in the workspace's chat:
 5. Which drone stopped broadcasting Remote ID, and did radar keep tracking it?
 
 Each answer shows the SQL it ran; the expected answers are in the "Ask about it with Toolbelt" section of
-`~/track-fusion-demo/README.md`, and `sql/08_questions.sql` computes them. On Toolbelt 0.3.38 with gemma4:26b on
-Ollama the chat answered all five correctly (25 s to under 2 minutes each). `toolbelt_ask` over MCP did not: Ollama
-turns the model's thinking on by default and this release doesn't turn it off, so it used its budget on reasoning and
-answered only question 2. Use the chat for these questions until a release fixes that.
+`~/track-fusion-demo/README.md`, and `sql/08_questions.sql` computes them. With gemma4:26b on Ollama the chat answered
+all five correctly (25 s to under 2 minutes each), and `toolbelt_ask` did too (17 to 41 s each) with the model's
+thinking off, which Toolbelt asks Ollama for since 0.3.39. This repository's `examples/register_and_ask.py` asks
+over MCP.
 
 To fuse your live ADS-B feed alongside the synthetic sensors, follow "Use your real ADS-B feed" in
 `~/track-fusion-demo/README.md`.
