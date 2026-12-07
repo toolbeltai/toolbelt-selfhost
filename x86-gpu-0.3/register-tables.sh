@@ -20,7 +20,22 @@ if [ -z "$ns" ]; then
 fi
 [ -n "$ns" ] || { echo "!! couldn't sign in or make the workspace (check TOOLBELT_ADMIN_PASSWORD in .env)"; exit 1; }
 echo "workspace \"$WS\": $ns"
+# The admin account reaches Kinetica as its own user, tbu_<name>; on a Kinetica with authorization on, that user needs
+# SELECT on each table before it can be registered. Granted here as KINETICA_USER (a no-op where authorization is off).
+grant() {
+  python3 - "$1" "tbu_$(echo "${TOOLBELT_ADMIN_USER:-admin}" | tr '[:upper:]' '[:lower:]')" <<'PY'
+import base64, json, os, sys, urllib.error, urllib.request
+e = os.environ
+q = f"GRANT SELECT ON TABLE {sys.argv[1]} TO {sys.argv[2]}"
+req = urllib.request.Request(e["KINETICA_URL"] + "/execute/sql", json.dumps({"statement": q, "offset": 0, "limit": 1, "encoding": "json", "options": {}}).encode(),
+  {"content-type": "application/json", "authorization": "Basic " + base64.b64encode(f"{e.get('KINETICA_USER') or 'admin'}:{e['KINETICA_PASSWORD']}".encode()).decode()})
+try: r = json.load(urllib.request.urlopen(req, timeout=60))
+except urllib.error.HTTPError as x: r = json.load(x)
+if r.get("status") != "OK": print(f"  !! {q}: {r.get('message', '')[:160]}")
+PY
+}
 for t in "$@"; do
+  grant "$t"
   r="$(api POST "/api/namespace/$ns/asset/register-existing" -d "{\"table\":\"$t\"}")"
   echo "$r" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("  registered " + sys.argv[1] if d.get("asset") else "  !! " + sys.argv[1] + ": " + "; ".join(d.get("errors") or [json.dumps(d)[:200]]))' "$t"
 done

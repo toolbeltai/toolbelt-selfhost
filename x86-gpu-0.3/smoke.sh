@@ -82,6 +82,7 @@ schema=toolbelt_smoke
 kin "CREATE SCHEMA IF NOT EXISTS $schema" >/dev/null
 kin "CREATE OR REPLACE TABLE $schema.smoke_sites (site_id VARCHAR(8), region VARCHAR(16), power_kw DOUBLE)" >/dev/null \
   && kin "INSERT INTO $schema.smoke_sites VALUES ('K1','east',4.5),('K2','east',5.5),('K3','west',10)" >/dev/null \
+  && kin "GRANT SELECT ON TABLE $schema.smoke_sites TO tbu_$(echo "${TOOLBELT_ADMIN_USER:-admin}" | tr '[:upper:]' '[:lower:]')" >/dev/null \
   && ok "table smoke_sites made in Kinetica as ${KINETICA_USER:-admin}" || bad "making smoke_sites in Kinetica"
 reg="$(mcp "$token" "/ns/$ns/mcp" toolbelt_register_table "{\"table\":\"$schema.smoke_sites\",\"description\":\"Sites and their power in kW\"}")"
 case "$reg" in ERROR*) bad "registering ${schema}.smoke_sites over MCP: ${reg:0:200}" ;; *) ok "registered ${schema}.smoke_sites over MCP (the workspace's own MCP URL)" ;; esac
