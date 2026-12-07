@@ -47,7 +47,7 @@ fi
 # --- Services -----------------------------------------------------------------------------------------------------
 for svc in postgres server mcp parser extractor; do
   st="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$(docker compose ps -q "$svc" 2>/dev/null)" 2>/dev/null)"
-  case "$st" in "running healthy"|"running ") ok "$svc running" ;; "running starting") echo "wait  $svc still starting (the parser and the extractor load their models for a few minutes)";; *) bad "$svc: ${st:-not running} (docker compose logs $svc)";; esac
+  case "$st" in "running healthy"|"running ") ok "$svc running" ;; "running starting") echo "wait  $svc still starting (the extractor waits for its model on disk; a first start downloads it)";; *) bad "$svc: ${st:-not running} (docker compose logs $svc)";; esac
 done
 
 # --- Sign in ------------------------------------------------------------------------------------------------------
