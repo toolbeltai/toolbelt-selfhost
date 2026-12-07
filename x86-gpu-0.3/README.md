@@ -19,6 +19,12 @@ You need:
 
 Nothing in your Kinetica's configuration changes, and it isn't restarted.
 
+**Coming from 0.2: signing in is different.** People now sign in with Toolbelt accounts: `admin` with the password
+from `.env`, and others you invite in Admin → Users; a Kinetica login no longer signs anyone in. Your Kinetica username
+and password go in `.env` once (`KINETICA_USER`, `KINETICA_PASSWORD`, the one you used with 0.2 if it may create users
+and schemas), and Toolbelt uses them to reach Kinetica. Existing tables don't appear by themselves: register them in a
+workspace (console, `./register-tables.sh`, or `toolbelt_register_table`).
+
 ## 1. Remove the earlier Toolbelt (0.2)
 
 Skip this on a PC that never had it. In the old `toolbelt-selfhost/x86-gpu` folder:
@@ -84,7 +90,8 @@ about over MCP, a PDF read and searched, and the knowledge graph. Each line says
 
 ## 5. Use it
 
-- Open `http://<HOST_IP>:3080` and sign in as `admin`. Invite people in Admin → Users.
+- Open `http://<HOST_IP>:3080` and sign in as `admin` with the password from `.env` (not a Kinetica login; that changed
+  from 0.2). Invite people in Admin → Users.
 - Agents connect to `http://<HOST_IP>:3100/mcp` (or a workspace's own `/ns/<workspace id>/mcp`) with a token
   from the console (Connect).
 - Admin → Health shows every part; Admin → Licence shows the licence key.
