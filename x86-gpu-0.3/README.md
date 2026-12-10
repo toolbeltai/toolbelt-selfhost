@@ -76,7 +76,7 @@ KINETICA_PASSWORD=<kinetica-password>
 TOOLBELT_ADMIN_PASSWORD=<choose-one>       # the password of Toolbelt's admin account (admin)
 HOST_IP=                                   # this PC's fixed address; blank: its first address
 KINETICA_HANDSHAKE_KEY=                    # only to sign in with Kinetica logins, as in 0.2 (below)
-TOOLBELT_VERSION=0.3.40                    # pinned; change it to update ("Versions and updating")
+TOOLBELT_VERSION=0.3.41                    # pinned; change it to update ("Versions and updating")
 ```
 
 Everything else in `.env` can stay as it is.
@@ -213,7 +213,7 @@ Docker volume). Back it up with `docker compose --profile backup run --rm backup
 
 ## Versions and updating
 
-`.env` pins the version (`TOOLBELT_VERSION=0.3.40`). Toolbelt stays on that version until you change it; nothing
+`.env` pins the version (`TOOLBELT_VERSION=0.3.41`). Toolbelt stays on that version until you change it; nothing
 updates by itself. The version in this repository's `.env.example` is the tested one.
 
 - **Update, online:** `git pull` in `~/toolbelt-selfhost` (or unpack the new kit over it), set `TOOLBELT_VERSION` in
