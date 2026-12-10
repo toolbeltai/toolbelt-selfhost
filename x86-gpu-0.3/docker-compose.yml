@@ -47,7 +47,7 @@ x-health: &health
 
 services:
   init: # once per start: makes the secrets (first start only) and gives the file and model volumes to their users
-    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "0:0"
     cap_add: [CHOWN] # root with no other capability: it can only create files it owns and hand them over
@@ -66,7 +66,7 @@ services:
     volumes: [secrets:/run/toolbelt, files:/data/files, extractor-models:/models]
 
   postgres:
-    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "999:999" # the image's postgres user; the data volume starts out owned by it
     command: [postgres, -c, password_encryption=scram-sha-256, -c, shared_preload_libraries=pg_stat_statements,
@@ -86,7 +86,7 @@ services:
     restart: unless-stopped
 
   server: # API and sign-in; runs `toolbelt preflight` first and stops with each fix if something blocks
-    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -123,7 +123,7 @@ services:
     restart: unless-stopped
 
   mcp: # the MCP server agents connect to
-    image: ghcr.io/toolbeltai/toolbelt-mcp:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-mcp:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -140,7 +140,7 @@ services:
 
   parser: # documents (apps/parser: Docling, a Kreuzberg fast lane, models in the image); only with --profile documents
     profiles: [documents]
-    image: ghcr.io/toolbeltai/toolbelt-parser:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-parser:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -156,7 +156,7 @@ services:
 
   tables: # table loads, folders and workbook tables (apps/tables, DuckDB); only with --profile tables
     profiles: [tables]
-    image: ghcr.io/toolbeltai/toolbelt-tables:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-tables:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -176,7 +176,7 @@ services:
     # (TOOLBELT_EXTRACTOR_IDLE_UNLOAD_SECONDS; 0 keeps it). The -cpu image has no CUDA libraries; on the GPU set
     # TOOLBELT_EXTRACTOR_DEVICE=cuda and TOOLBELT_EXTRACTOR_IMAGE=ghcr.io/toolbeltai/toolbelt-relex:<version>.
     profiles: [extractor]
-    image: ${TOOLBELT_EXTRACTOR_IMAGE:-ghcr.io/toolbeltai/toolbelt-relex:${TOOLBELT_VERSION:-0.3.40}-cpu} # x-release-please-version
+    image: ${TOOLBELT_EXTRACTOR_IMAGE:-ghcr.io/toolbeltai/toolbelt-relex:${TOOLBELT_VERSION:-0.3.41}-cpu} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     environment:
@@ -202,7 +202,7 @@ services:
   # Into databases that hold data: add REPLACE=1. Nightly: a host cron line running the backup command above.
   backup:
     profiles: [backup]
-    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001" # the files volume's owner
     entrypoint: ["sh", "-ec"]
@@ -211,7 +211,7 @@ services:
         export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
         exec toolbelt-backup /data/files/backups
     environment:
-      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
       KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
       HOME: /tmp
     tmpfs: ["/tmp:uid=10001,gid=10001"]
@@ -220,7 +220,7 @@ services:
 
   restore-control: # checks the backup's sums and version, restores the control database
     profiles: [restore]
-    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -232,7 +232,7 @@ services:
     environment:
       BACKUP: ${BACKUP:-}
       REPLACE: ${REPLACE:-}
-      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
       HOME: /tmp
     tmpfs: ["/tmp:uid=10001,gid=10001"]
     volumes: [files:/data/files:ro, secrets:/run/toolbelt:ro]
@@ -240,7 +240,7 @@ services:
 
   restore-login: # the data plane's login and an empty database again (its password is sealed in the control database)
     profiles: [restore]
-    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
@@ -256,7 +256,7 @@ services:
 
   restore: # the data
     profiles: [restore]
-    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.40} # x-release-please-version
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.41} # x-release-please-version
     <<: *locked
     user: "10001:10001"
     entrypoint: ["sh", "-ec"]
