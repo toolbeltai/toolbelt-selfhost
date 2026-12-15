@@ -14,7 +14,7 @@ Two ways to run Toolbelt 0.3:
 | **Your data** | the bundled Postgres 18, or your Kinetica (optional) | your Kinetica |
 | **Network** | online | online, or fully offline from a bundle |
 | **Best for** | trying Toolbelt, proofs of concept | a workstation or server next to your Kinetica |
-| **Pinned release** | 0.3.44 | 0.3.42 |
+| **Release** | latest 0.3 (`0.3` tag) | 0.3.45 (pinned) |
 
 ### light-0.3: any machine, hosted models
 
@@ -46,9 +46,9 @@ Full walkthrough, including removing an earlier 0.2 install and a worked example
 
 ### Updating 0.3
 
-Both folders pin the release in `.env` (`TOOLBELT_VERSION`); `setup.sh` never rewrites it. To move to a newer
-release: back up (`docker compose --profile backup run --rm backup`), `git pull`, set `TOOLBELT_VERSION` in `.env`,
-then `./setup.sh`, which keeps your data and runs migrations, and `./smoke.sh`.
+`light-0.3` follows the latest 0.3 release (`TOOLBELT_VERSION=0.3`); `x86-gpu-0.3` pins an exact one. To update:
+back up (`docker compose --profile backup run --rm backup`), `git pull`, set `TOOLBELT_VERSION` in `.env` if you pin
+one, then `./setup.sh`, which pulls the images, keeps your data and runs migrations, and `./smoke.sh`.
 
 ## Toolbelt 0.2 (previous release)
 

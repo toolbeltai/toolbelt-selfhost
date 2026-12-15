@@ -1,6 +1,6 @@
 # Toolbelt 0.3 on your workstation, with your Kinetica (offline)
 
-Installs Toolbelt 0.3.42 (see "Versions and updating").
+Installs Toolbelt 0.3.45 (see "Versions and updating").
 
 Toolbelt runs on one PC with Docker: the web console and API, the agent (MCP) endpoint, document parsing, the
 knowledge-graph extractor and the language models (Ollama on the NVIDIA GPU). Your data stays in your Kinetica.
@@ -78,7 +78,7 @@ KINETICA_PASSWORD=<kinetica-password>
 TOOLBELT_ADMIN_PASSWORD=<choose-one>       # the password of Toolbelt's admin account (admin)
 HOST_IP=                                   # this PC's fixed address; blank: its first address
 KINETICA_HANDSHAKE_KEY=                    # only to sign in with Kinetica logins, as in 0.2 (below)
-TOOLBELT_VERSION=0.3.42                    # pinned; change it to update ("Versions and updating")
+TOOLBELT_VERSION=0.3.45                    # pinned; change it to update ("Versions and updating")
 ```
 
 Everything else in `.env` can stay as it is.
@@ -215,9 +215,9 @@ Docker volume). Back it up with `docker compose --profile backup run --rm backup
 
 ## Versions and updating
 
-`.env` pins the version (`TOOLBELT_VERSION=0.3.42`). Toolbelt stays on that version until you change it; nothing
-updates by itself. This folder pins 0.3.42, the newest release whose Enterprise server image
-(`TOOLBELT_SERVER_IMAGE`, needed for Kinetica logins) is published; it moves to a newer release once that image is.
+`.env` pins the version (`TOOLBELT_VERSION=0.3.45`). Toolbelt stays on that version until you change it; nothing
+updates by itself. This folder pins an exact release because its Enterprise server image (`TOOLBELT_SERVER_IMAGE`,
+needed for Kinetica logins) is published per release.
 
 - **Update, online:** `git pull` in `~/toolbelt-selfhost` (or unpack the new kit over it), set `TOOLBELT_VERSION` in
   `.env` to the new release, run `./setup.sh` (it pulls the images, keeps `.env` and your data, and updates the
