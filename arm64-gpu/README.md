@@ -1,4 +1,8 @@
-# Toolbelt on one ARM64 + GPU box
+# Toolbelt on one ARM64 + GPU box (0.2, previous release)
+
+> This folder installs Toolbelt 0.2 (`TB_TAG=stable`, the newest 0.2 release) and is kept for existing installs.
+> There is no ARM64 folder for Toolbelt 0.3 here yet. For a new install, [light-0.3](../light-0.3/) runs 0.3 on any
+> machine with Docker and hosted models.
 
 Run the whole of Toolbelt — data plane, control plane, agent surface, document
 parsing, a knowledge graph, and the language model — on **one ARM64 box with an

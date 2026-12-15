@@ -1,4 +1,8 @@
-# Toolbelt on one x86 + NVIDIA GPU box
+# Toolbelt on one x86 + NVIDIA GPU box (0.2, previous release)
+
+> **New install? Use [x86-gpu-0.3](../x86-gpu-0.3/)**: the current release, Toolbelt 0.3, on an x86 box with an
+> NVIDIA GPU next to your Kinetica. This folder installs Toolbelt 0.2 (pinned to v0.2.96 in `.env.example`) and is
+> kept for existing installs.
 
 Run the whole of Toolbelt — data plane, control plane, agent surface, document
 parsing, a knowledge graph, and the language model — on **one x86_64 box with an

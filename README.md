@@ -14,7 +14,7 @@ Two ways to run Toolbelt 0.3:
 | **Your data** | the bundled Postgres 18, or your Kinetica (optional) | your Kinetica |
 | **Network** | online | online, or fully offline from a bundle |
 | **Best for** | trying Toolbelt, proofs of concept | a workstation or server next to your Kinetica |
-| **Pinned release** | 0.3.44 | 0.3.41 |
+| **Pinned release** | 0.3.44 | 0.3.42 |
 
 ### light-0.3: any machine, hosted models
 

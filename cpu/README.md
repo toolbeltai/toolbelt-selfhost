@@ -1,4 +1,8 @@
-# Toolbelt on a CPU box — model runs elsewhere
+# Toolbelt on a CPU box — model runs elsewhere (0.2, previous release)
+
+> This folder installs Toolbelt 0.2 with the 0.2 Helm chart and is kept for existing installs. There is no Helm
+> folder for Toolbelt 0.3 here yet. For a new install with your own model endpoint and no GPU,
+> [light-0.3](../light-0.3/) runs 0.3 with Docker Compose and any OpenAI-compatible endpoint.
 
 Everything Toolbelt runs on your box **except the language model**, which you
 point at any OpenAI-compatible endpoint. No GPU required. Use this when you'd
