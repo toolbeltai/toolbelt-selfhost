@@ -1,0 +1,6 @@
+.env
+server.env
+secrets/
+toolbelt.config.json
+backups/
+licence.key
