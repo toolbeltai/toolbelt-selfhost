@@ -1,6 +1,6 @@
 # Toolbelt 0.3 light: any CPU box, hosted models
 
-Installs Toolbelt 0.3.44, the current release.
+Installs the latest Toolbelt 0.3 release (`TOOLBELT_VERSION=0.3`, a tag that always points at the newest 0.3.x).
 
 Toolbelt on one machine with Docker and no GPU: the web console and API, the agent (MCP) endpoint, document parsing,
 the knowledge-graph extractor and a Postgres 18 database (pgvector + PostGIS) for your data. The chat and embedding
@@ -16,8 +16,7 @@ You need:
   first start)
 - an API key for the model endpoint
 
-The images are x86 (amd64). On an ARM machine such as a Mac with Apple silicon, `setup.sh` has Docker run them
-emulated: slower, but fine for a trial.
+The images are multi-arch (amd64 and arm64), so they run natively on x86 servers and on Apple silicon Macs.
 
 ## What runs where
 
@@ -85,21 +84,18 @@ Enterprise image (sign in with Kinetica logins, agent control) and what Toolbelt
 
 ## Versions and updating
 
-`.env` pins the release (`TOOLBELT_VERSION=0.3.44`). Toolbelt stays on that version until you change it. The
-version in this folder's `.env.example` is the one tested here. To update:
+`.env` sets `TOOLBELT_VERSION=0.3`: a tag that always points at the newest 0.3 release. To update to it:
 
 ```sh
 docker compose --profile backup run --rm backup   # back up first: into the files volume, backups/<UTC time>/
 git pull                                          # the newer compose file and scripts
-nano .env                                         # TOOLBELT_VERSION=<new release>
-./setup.sh                                        # pulls the images, keeps your data, updates the database
+./setup.sh                                        # pulls the newest 0.3 images, keeps your data, updates the database
 ./smoke.sh
 ```
 
-`setup.sh` never changes `TOOLBELT_VERSION`, so `git pull` on its own won't move you to a new release. An update can
-change Toolbelt's database, and going back to an older version isn't tested: restore the backup instead (the commands
-are at the backup service in `docker-compose.yml`). Releases and their notes:
-[github.com/toolbeltai/toolbelt/releases](https://github.com/toolbeltai/toolbelt/releases).
+To stay on one exact release (recommended for production), set it instead, for example `TOOLBELT_VERSION=0.3.45`.
+`setup.sh` never changes `TOOLBELT_VERSION`. An update can change Toolbelt's database, and going back to an older
+version isn't tested: restore the backup instead (the commands are at the backup service in `docker-compose.yml`).
 
 `setup.sh` writes `toolbelt.config.json` (and `secrets/kinetica.json` when you use Kinetica) from `.env` on every
 run. Change `.env`, not those files.

@@ -48,10 +48,11 @@ if [ -z "${HOST_IP:-}" ]; then
   echo "   HOST_IP=${HOST_IP} (from this machine; change it in .env if the browser uses another address)"
 fi
 PORT="${TOOLBELT_PORT:-3080}"; MCP_PORT="${TOOLBELT_MCP_PORT:-3100}"
-# Toolbelt's images are x86 (amd64). On an ARM machine (Apple silicon, Graviton) Docker runs them emulated, slower.
-if [ -z "${DOCKER_DEFAULT_PLATFORM:-}" ] && [ "$(docker version --format '{{.Server.Arch}}' 2>/dev/null)" = arm64 ]; then
-  setenv DOCKER_DEFAULT_PLATFORM linux/amd64; export DOCKER_DEFAULT_PLATFORM=linux/amd64
-  echo "   this is an ARM machine: the x86 images run emulated (DOCKER_DEFAULT_PLATFORM=linux/amd64 in .env)"
+# The images are multi-arch (amd64 and arm64), so ARM machines run them natively. An older setup.sh forced x86
+# emulation on ARM with this line in .env; drop it so the next start pulls the native images.
+if grep -q '^DOCKER_DEFAULT_PLATFORM=linux/amd64$' .env 2>/dev/null; then
+  sed -i.bak '/^DOCKER_DEFAULT_PLATFORM=linux\/amd64$/d' .env && rm -f .env.bak; unset DOCKER_DEFAULT_PLATFORM
+  echo "   removed DOCKER_DEFAULT_PLATFORM=linux/amd64 from .env: the images run natively on this machine now"
 fi
 
 # --- Models -------------------------------------------------------------------------------------------------------
@@ -139,7 +140,7 @@ changed=""; [ "$before" != "$(settings)" ] && changed=1
 # --- Start --------------------------------------------------------------------------------------------------------
 say "Starting Toolbelt ${TOOLBELT_VERSION} (the first start downloads the images, about 4 GB)"
 running="$(docker compose ps -q server 2>/dev/null || true)"
-docker compose up -d --pull missing
+docker compose up -d --pull always
 # Settings changed on an install that was already running: the server and the MCP server read them only at start.
 [ -n "$changed" ] && [ -n "$running" ] && docker compose up -d --force-recreate --no-deps server mcp >/dev/null
 printf '   waiting for the server'
