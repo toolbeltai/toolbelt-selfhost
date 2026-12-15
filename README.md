@@ -3,11 +3,36 @@
 Run Toolbelt on your own hardware with Docker: the web console and API, the agent (MCP) endpoint, document parsing,
 the knowledge-graph extractor and the language models.
 
-## Start here: Toolbelt 0.3 with your own Kinetica
+## Start here: Toolbelt 0.3
 
-**[x86-gpu-0.3](x86-gpu-0.3/)** runs Toolbelt 0.3 on one x86 PC or server with an NVIDIA GPU, against a Kinetica you
-already run. Ollama runs the models on the GPU; the parser and the knowledge-graph extractor run on the CPU; files go
-to KiFS. It installs online, or fully offline from an offline bundle. Nothing in your Kinetica's configuration changes.
+Two ways to run Toolbelt 0.3:
+
+| | **[light-0.3](light-0.3/)** | **[x86-gpu-0.3](x86-gpu-0.3/)** |
+|---|---|---|
+| **Hardware** | any machine with Docker, no GPU | x86 PC or server with an NVIDIA GPU (20 GB+) |
+| **The models** | hosted: any OpenAI-compatible endpoint (API key) | on the box: Ollama on the GPU |
+| **Your data** | the bundled Postgres 18, or your Kinetica (optional) | your Kinetica |
+| **Network** | online | online, or fully offline from a bundle |
+| **Best for** | trying Toolbelt, proofs of concept | a workstation or server next to your Kinetica |
+| **Pinned release** | 0.3.44 | 0.3.41 |
+
+### light-0.3: any machine, hosted models
+
+```sh
+git clone https://github.com/toolbeltai/toolbelt-selfhost
+cd toolbelt-selfhost/light-0.3
+cp .env.example .env   # the admin password and your model endpoint's API key
+./setup.sh
+./smoke.sh
+```
+
+Full walkthrough: **[light-0.3/README.md](light-0.3/README.md)**.
+
+### x86-gpu-0.3: NVIDIA GPU, with your own Kinetica
+
+Toolbelt 0.3 on one x86 PC or server with an NVIDIA GPU, against a Kinetica you already run. Ollama runs the models on
+the GPU; the parser and the knowledge-graph extractor run on the CPU; files go to KiFS. It installs online, or fully
+offline from an offline bundle. Nothing in your Kinetica's configuration changes.
 
 ```sh
 git clone https://github.com/toolbeltai/toolbelt-selfhost
@@ -19,12 +44,16 @@ cp .env.example .env   # your Kinetica's address and login, the admin password
 
 Full walkthrough, including removing an earlier 0.2 install and a worked example: **[x86-gpu-0.3/README.md](x86-gpu-0.3/README.md)**.
 
-To move to a newer 0.3 release: `git pull`, set `TOOLBELT_VERSION` in `.env` (setup.sh never rewrites it), then
-`./setup.sh`, which keeps your data and runs migrations.
+### Updating 0.3
 
-## Toolbelt 0.2 (older version)
+Both folders pin the release in `.env` (`TOOLBELT_VERSION`); `setup.sh` never rewrites it. To move to a newer
+release: back up (`docker compose --profile backup run --rm backup`), `git pull`, set `TOOLBELT_VERSION` in `.env`,
+then `./setup.sh`, which keeps your data and runs migrations, and `./smoke.sh`.
 
-These profiles run Toolbelt 0.2. New installs should use 0.3 above.
+## Toolbelt 0.2 (previous release)
+
+These profiles run the previous release, Toolbelt 0.2, and are kept for existing installs. New installs should use
+0.3 above (`light` → [light-0.3](light-0.3/), `x86-gpu` → [x86-gpu-0.3](x86-gpu-0.3/)).
 
 Pick the profile that matches your box. The only real difference is **where the language model runs.**
 
@@ -89,5 +118,5 @@ back into place.
 Other profiles:
 
 - **ARM64 + GPU** (GB10 / DGX Spark, GH200, Graviton + G5g) → **[arm64-gpu/README.md](arm64-gpu/README.md)**
-- **No GPU, hosted models** (fastest for a proof of concept) → **[light/README.md](light/README.md)**
+- **No GPU, hosted models** (0.2; new installs: [light-0.3](light-0.3/)) → **[light/README.md](light/README.md)**
 - **No GPU, your own model endpoint, on Kubernetes** → **[cpu/README.md](cpu/README.md)**

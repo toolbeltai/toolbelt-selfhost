@@ -1,0 +1,352 @@
+# Toolbelt Light: one box, one command (ADR 16: laptops, demos and single-VM trials; not a production path).
+#   docker compose up -d                       Postgres (pgvector + PostGIS), the server and the MCP server
+#   docker compose --profile documents up -d   also the parser: its lite image by default (text PDFs, Office files,
+#                                              Tesseract OCR); layout, tables and better scans with the full image
+#                                              (TOOLBELT_PARSER_IMAGE below). Text, HTML, CSV, PDF text and Word,
+#                                              PowerPoint, Excel are read without it.
+#   add --profile tables                       also the fast lane for table loads, folders and workbook tables as
+#                                              datasets (the tables service, DuckDB)
+#   add --profile extractor                    also the extractor: entities and relations for the knowledge graph
+#                                              (apps/relex; its model is kept in a volume, see "extractor" below)
+#   add --profile models                       also a chat and an embedding model on this machine's CPU (Ollama, see
+#                                              "ollama" below): questions in words, vectors and the graph with no
+#                                              endpoint to set up. On a Mac, run Ollama on the Mac instead (faster, and
+#                                              Docker's memory stays small): deploy/README.md, "A laptop with 8 GB".
+# Docker Engine 25 or later and Docker Compose 2.24 or later.
+# Then sign up at http://localhost:4780 and point agents at http://localhost:4781/mcp (ports few other tools use, so
+# this starts beside whatever else runs on the machine). Both listen on this machine only. To use other ports or reach
+# them from elsewhere, set TOOLBELT_PORT, TOOLBELT_MCP_PORT and TOOLBELT_BIND in `.env`, and set publicUrl and
+# mcpPublicUrl in toolbelt.config.json to the addresses people type (sign-in refuses pages from any other address). Behaviour is in toolbelt.config.json beside this file:
+# add a chat or embedding model there (any OpenAI-compatible URL, such as a local Ollama), then
+# `docker compose up -d --force-recreate server`. Without one the install runs and its capability cards say so.
+# Secrets are made on first start and kept in the `secrets` volume; `docker compose down -v` deletes them and all data.
+#
+# Settings in a `.env` file beside this one (all optional):
+#   TOOLBELT_VERSION=0.3.2          the release to run (default: the release this file came with)
+#   TOOLBELT_SERVER_IMAGE=...       another server image built on Toolbelt's, e.g. one with more plugins in it
+#   TOOLBELT_MODEL_API_KEY=...      only if your model endpoint wants a key
+#   TOOLBELT_BIND=0.0.0.0           the address the two ports listen on (default 127.0.0.1: this machine only)
+#   TOOLBELT_PORT=4780              the server's port on this machine (the web console and API)
+#   TOOLBELT_MCP_PORT=4781          the MCP server's port on this machine
+#   TOOLBELT_EXTRACTOR_DEVICE=cpu   the extractor on the CPU (default), or cuda with a GPU reservation added
+#   TOOLBELT_PARSER_IMAGE=ghcr.io/toolbeltai/toolbelt-parser:<version>   the full parser (Docling: tables in PDFs
+#                                   and images, layout, scans; 3.8 GB on disk, up to 5 GB of memory) instead of -lite
+#   TOOLBELT_EXTRACTOR_IMAGE=...    the extractor's image (default: the -cpu one; with cuda, the plain tag)
+#   TOOLBELT_EXTRACTOR_IDLE_UNLOAD_SECONDS=900  frees the extractor's model after this long idle (0: keep it loaded)
+#   TOOLBELT_OFFLINE=1              the extractor never asks the Hugging Face hub: it loads its model from its volume
+#                                   only (filled once while online, or by an offline bundle)
+#   TOOLBELT_COMPILER_WORKERS=1     SQL compiler processes in the MCP server (about 40 MB each); more for many agents
+#   TOOLBELT_CHAT_MODEL=qwen3:1.7b  with --profile models: the chat model Ollama pulls and the server uses
+#   TOOLBELT_EMBED_MODEL=qwen3-embedding:0.6b   with --profile models: the embedding model
+# More environment for the server (a plugin's own settings) goes in `server.env`, and files a plugin's settings point
+# to (a connection's secretFile) in the `secrets/` folder, seen by the server as /etc/toolbelt/secrets.
+
+x-locked: &locked # non-root, read-only root filesystem, no capabilities, logs rotated (at most 30 MB per container)
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+# Health checks cost next to nothing: bash asks the service's own health path over /dev/tcp (no Python or Bun started
+# per check), every 30 s once healthy and every second while starting, so whatever waits on it starts within a second.
+# start_interval needs Docker Engine 25 or later: Compose 2.x refuses the file on an older engine.
+x-probe: &probe 'exec 3<>/dev/tcp/127.0.0.1/$$0 && printf "GET $$1 HTTP/1.0\r\n\r\n" >&3 && read -r l <&3 && [[ $$l == *" 200 "* ]]'
+x-health: &health
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_interval: 1s
+
+services:
+  init: # once per start: makes the secrets (first start only) and gives the file and model volumes to their users
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "0:0"
+    cap_add: [CHOWN] # root with no other capability: it can only create files it owns and hand them over
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        umask 077; s=/run/toolbelt
+        gen() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        if [ ! -s $$s/db-password ]; then
+          pw=$$(gen); printf %s "$$pw" > $$s/db-password
+          printf 'postgres://toolbelt:%s@postgres:5432/toolbelt' "$$pw" > $$s/database-url
+          for k in auth-secret service-secret encryption-key; do gen > $$s/$$k; done
+        fi
+        chown 999:999 $$s/db-password
+        chown 10001:10001 $$s/database-url $$s/auth-secret $$s/service-secret $$s/encryption-key /data/files /models /ollama
+    volumes: [secrets:/run/toolbelt, files:/data/files, extractor-models:/models, ollama:/ollama]
+
+  postgres:
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "999:999" # the image's postgres user; the data volume starts out owned by it
+    command: [postgres, -c, password_encryption=scram-sha-256, -c, shared_preload_libraries=pg_stat_statements,
+      -c, idle_in_transaction_session_timeout=60000, -c, log_min_duration_statement=2000]
+    environment:
+      POSTGRES_USER: toolbelt
+      POSTGRES_DB: toolbelt
+      POSTGRES_PASSWORD_FILE: /run/toolbelt/db-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=trust
+    tmpfs: ["/var/run/postgresql:uid=999,gid=999", "/tmp:uid=999,gid=999"]
+    volumes: [data:/var/lib/postgresql, secrets:/run/toolbelt:ro]
+    healthcheck: # over TCP, so not ready while its first-start scripts run
+      <<: *health
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, toolbelt, -d, toolbelt]
+      start_period: 2m
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  server: # API and sign-in; runs `toolbelt preflight` first and stops with each fix if something blocks
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for k in database-url auth-secret service-secret encryption-key; do
+          export "TOOLBELT_$$(echo $$k | tr a-z- A-Z_)=$$(cat /run/toolbelt/$$k)"
+        done
+        cfg=/etc/toolbelt/toolbelt.config.json
+        # With --profile documents the parser is running, with --profile tables the tables service: the server uses
+        # them (documents to the parser, table loads and workbooks to tables) and its cards say so.
+        # With --profile extractor the extractor: graphs get entities and relations from documents.
+        # With --profile models Ollama: the chat and embedding models, unless toolbelt.config.json names others.
+        p=""; t=""; x=""; o=""; getent hosts parser >/dev/null && p=http://parser:3200; getent hosts tables >/dev/null && t=http://tables:3200
+        getent hosts extractor >/dev/null && x=http://extractor:8090; getent hosts ollama >/dev/null && o=http://ollama:11434/v1
+        if [ -n "$$p$$t$$x$$o" ]; then
+          P="$$p" T="$$t" X="$$x" O="$$o" bun -e 'const c = await Bun.file("/etc/toolbelt/toolbelt.config.json").json(); const { P, T, X, O, CHAT, EMBED } = process.env; if (P || T) c.parser ??= { use: "@toolbelt/parser-http", config: P ? { baseUrl: P, tablesUrl: T } : { baseUrl: T } }; if (X) c.extractor ??= { use: "@toolbelt/extractor-encoder", config: { baseUrl: X } }; if (O) { c.model ??= { use: "@toolbelt/model-openai", config: { baseUrl: O, model: CHAT } }; c.embedder ??= { use: "@toolbelt/embedder-openai", config: { baseUrl: O, model: EMBED } }; } await Bun.write("/tmp/toolbelt.config.json", JSON.stringify(c));'
+          cfg=/tmp/toolbelt.config.json
+        fi
+        bun dist/server/main.js preflight --config "$$cfg"
+        exec bun dist/server/main.js serve --config "$$cfg"
+    environment:
+      TOOLBELT_MODEL_API_KEY: ${TOOLBELT_MODEL_API_KEY:-} # only if your model endpoint wants a key
+      CHAT: ${TOOLBELT_CHAT_MODEL:-qwen3:1.7b}
+      EMBED: ${TOOLBELT_EMBED_MODEL:-qwen3-embedding:0.6b}
+    env_file: [{ path: ./server.env, required: false }] # needs Docker Compose 2.24 or later
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, ./secrets:/etc/toolbelt/secrets:ro, files:/data/files, secrets:/run/toolbelt:ro]
+    ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_PORT:-4780}:8080"]
+    extra_hosts: ["host.docker.internal:host-gateway"] # a model on this machine (Ollama) on Linux too
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8080", /readyz], start_period: 5m } # migrations run first
+    depends_on:
+      postgres: { condition: service_healthy }
+      parser: { condition: service_healthy, required: false }
+      tables: { condition: service_started, required: false }
+      extractor: { condition: service_started, required: false } # not healthy: the server never waits on its model
+      models: { condition: service_completed_successfully, required: false } # its embedder needs the model pulled
+    restart: unless-stopped
+
+  mcp: # the MCP server agents connect to
+    image: ghcr.io/toolbeltai/toolbelt-mcp:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/mcp-gateway -listen :8000 -compiler /tmp/compiler.sock -compiler-cmd "/app/.venv/bin/python -m toolbelt_mcp.compiler.server --socket /tmp/compiler.sock --workers ${TOOLBELT_COMPILER_WORKERS:-1}" -config /etc/toolbelt/toolbelt.config.json
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [./toolbelt.config.json:/etc/toolbelt/toolbelt.config.json:ro, secrets:/run/toolbelt:ro]
+    ports: ["${TOOLBELT_BIND:-127.0.0.1}:${TOOLBELT_MCP_PORT:-4781}:8000"]
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8000", /readyz], start_period: 2m }
+    depends_on: { server: { condition: service_healthy } }
+    restart: unless-stopped
+
+  parser: # documents (apps/parser); only with --profile documents
+    # The -lite image: the Kreuzberg fast lane and Tesseract, about 40 MB of memory and 0.4 GB on disk. Tables in PDFs
+    # and images, multi-column layout and harder scans need the full image (Docling, loaded on the first file that
+    # needs it): TOOLBELT_PARSER_IMAGE=ghcr.io/toolbeltai/toolbelt-parser:<version>. deploy/README.md compares them.
+    profiles: [documents]
+    image: ${TOOLBELT_PARSER_IMAGE:-ghcr.io/toolbeltai/toolbelt-parser:${TOOLBELT_VERSION:-0.3.44}-lite} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/.venv/bin/python -m toolbelt_parser.main serve --port 3200 --threads 4
+    tmpfs: ["/tmp:uid=10001,gid=10001,exec"] # the fast lane loads its PDF library from the temp directory
+    volumes: [secrets:/run/toolbelt:ro]
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "3200", /health], start_period: 5m }
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  tables: # table loads, folders and workbook tables (apps/tables, DuckDB); only with --profile tables
+    profiles: [tables]
+    image: ghcr.io/toolbeltai/toolbelt-tables:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_SERVICE_SECRET="$$(cat /run/toolbelt/service-secret)"
+        exec /app/.venv/bin/python -m toolbelt_tables
+    tmpfs: ["/tmp:uid=10001,gid=10001"] # uploads, spill files and LibreOffice profiles
+    volumes: [secrets:/run/toolbelt:ro]
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  extractor: # entities and relations for the knowledge graph (apps/relex, GLiNER-relex); only with --profile extractor
+    # Its model (about 1.9 GB) is not in the image: the first start downloads it from the Hugging Face hub into the
+    # extractor-models volume, later starts read it from there. With TOOLBELT_OFFLINE=1 it never asks the hub. It loads
+    # into memory on the first extraction (about 2.3 GB; the first one waits for it) and leaves after 15 minutes idle
+    # (TOOLBELT_EXTRACTOR_IDLE_UNLOAD_SECONDS; 0 keeps it). The -cpu image has no CUDA libraries; on a GPU set
+    # TOOLBELT_EXTRACTOR_DEVICE=cuda and TOOLBELT_EXTRACTOR_IMAGE=ghcr.io/toolbeltai/toolbelt-relex:<version>.
+    # On the CPU it reads one window of a document per pass, which keeps a 300 KB document's extraction near 2.1 GB.
+    profiles: [extractor]
+    image: ${TOOLBELT_EXTRACTOR_IMAGE:-ghcr.io/toolbeltai/toolbelt-relex:${TOOLBELT_VERSION:-0.3.44}-cpu} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    environment:
+      DEVICE: ${TOOLBELT_EXTRACTOR_DEVICE:-cpu}
+      HF_HOME: /models
+      HF_HUB_OFFLINE: ${TOOLBELT_OFFLINE:-0}
+      TRANSFORMERS_OFFLINE: ${TOOLBELT_OFFLINE:-0}
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      IDLE_UNLOAD_SECONDS: ${TOOLBELT_EXTRACTOR_IDLE_UNLOAD_SECONDS:-900}
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [extractor-models:/models]
+    # Healthy once the model is on disk: seconds, longer on a first start that downloads it.
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "8090", /ready], start_period: 30m }
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  ollama: # chat and embedding models on the CPU; only with --profile models
+    # Sized for 8 GB: a 16K-token context for the chat model, its attention cache in 8 bits (FLASH_ATTENTION and
+    # KV_CACHE_TYPE: about a quarter less memory), one request at a time per model. A model idle for 5 minutes is
+    # unloaded and gives its memory back; the next question loads it again in a few seconds.
+    profiles: [models]
+    image: ollama/ollama:${TOOLBELT_OLLAMA_VERSION:-0.40.16}
+    <<: *locked
+    user: "10001:10001"
+    environment:
+      HOME: /ollama
+      OLLAMA_MODELS: /ollama/models
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_NUM_PARALLEL: "1"
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [ollama:/ollama]
+    healthcheck: { <<: *health, test: [CMD, bash, -c, *probe, "11434", /], start_period: 2m }
+    depends_on: { init: { condition: service_completed_successfully } }
+    restart: unless-stopped
+
+  models: # once per start: pulls the two models into the ollama volume (first start only, about 2 GB) and fits them:
+    # - the embedder to a 4,096-token context: the longest passage the server sends (4,000 characters) fits whole, and
+    #   it takes about 1.5 GB less than at the 16K context the chat model needs;
+    # - the CPU cores split between them, a third to the embedder and the rest to the chat model. Each would otherwise
+    #   use every core, and while a document's passages were embedded a question's answer came out 60 times slower.
+    profiles: [models]
+    image: ollama/ollama:${TOOLBELT_OLLAMA_VERSION:-0.40.16}
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        for m in "$$CHAT" "$$EMBED"; do ollama show "$$m" >/dev/null 2>&1 || ollama pull "$$m"; done
+        n=$$(nproc); e=$$((n / 3)); [ "$$e" -ge 1 ] || e=1; c=$$((n - e)); [ "$$c" -ge 1 ] || c=1
+        fit() { # fit <model> "<parameter> <value>"...: made again with these parameters unless it has them all
+          m=$$1; shift; have=$$(ollama show --parameters "$$m")
+          for kv in "$$@"; do
+            echo "$$have" | grep -Eq "^$${kv%% *} +$${kv#* }$$" && continue
+            { echo "FROM $$m"; for x in "$$@"; do echo "PARAMETER $$x"; done; } > /tmp/fit.mf
+            ollama create "$$m" -f /tmp/fit.mf; return
+          done
+        }
+        fit "$$EMBED" "num_ctx 4096" "num_thread $$e"
+        fit "$$CHAT" "num_thread $$c"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      HOME: /tmp
+      CHAT: ${TOOLBELT_CHAT_MODEL:-qwen3:1.7b}
+      EMBED: ${TOOLBELT_EMBED_MODEL:-qwen3-embedding:0.6b}
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    depends_on: { ollama: { condition: service_healthy } }
+
+  # Back up and restore (deploy/README.md): pg_dump / pg_restore in the Postgres image, into the files volume.
+  #   docker compose --profile backup run --rm backup          both databases into the files volume, backups/<UTC time>/
+  #   docker compose stop server mcp
+  #   docker compose --profile restore run --rm restore-control    lists the backups
+  #   BACKUP=<name> docker compose --profile restore run --rm restore
+  #   docker compose up -d
+  # Into databases that hold data: add REPLACE=1. Nightly: a host cron line running the backup command above.
+  backup:
+    profiles: [backup]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001" # the files volume's owner
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-backup /data/files/backups
+    environment:
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files, secrets:/run/toolbelt:ro]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  restore-control: # checks the backup's sums and version, restores the control database
+    profiles: [restore]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        [ -n "$$BACKUP" ] || { toolbelt-restore list /data/files/backups; echo "set BACKUP to one of them"; exit 1; }
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-restore control "/data/files/backups/$$BACKUP"
+    environment:
+      BACKUP: ${BACKUP:-}
+      REPLACE: ${REPLACE:-}
+      TOOLBELT_VERSION: ${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files:ro, secrets:/run/toolbelt:ro]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  restore-login: # the data plane's login and an empty database again (its password is sealed in the control database)
+    profiles: [restore]
+    image: ${TOOLBELT_SERVER_IMAGE:-ghcr.io/toolbeltai/toolbelt-server}:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)" TOOLBELT_ENCRYPTION_KEY="$$(cat /run/toolbelt/encryption-key)"
+        exec bun dist/server/main.js backup-login --out /tmp --restore $${REPLACE:+--replace}
+    environment:
+      REPLACE: ${REPLACE:-}
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [secrets:/run/toolbelt:ro]
+    depends_on: { restore-control: { condition: service_completed_successfully } }
+
+  restore: # the data
+    profiles: [restore]
+    image: ghcr.io/toolbeltai/toolbelt-postgres:${TOOLBELT_VERSION:-0.3.44} # x-release-please-version
+    <<: *locked
+    user: "10001:10001"
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        export TOOLBELT_DATABASE_URL="$$(cat /run/toolbelt/database-url)"
+        exec toolbelt-restore data "/data/files/backups/$$BACKUP"
+    environment:
+      BACKUP: ${BACKUP:-}
+      HOME: /tmp
+    tmpfs: ["/tmp:uid=10001,gid=10001"]
+    volumes: [files:/data/files:ro, secrets:/run/toolbelt:ro]
+    depends_on: { restore-login: { condition: service_completed_successfully } }
+
+volumes:
+  data:
+  files:
+  secrets:
+  extractor-models:
+  ollama:

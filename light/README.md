@@ -1,4 +1,7 @@
-# Toolbelt light — CPU box, hosted models
+# Toolbelt light (0.2, previous release) — CPU box, hosted models
+
+> **New install? Use [light-0.3](../light-0.3/)**: the current release, Toolbelt 0.3. This folder runs Toolbelt 0.2
+> and is kept for existing installs.
 
 Toolbelt on any CPU box, **no GPU**. The chat and embedding models are hosted
 (Toolbelt-hosted inference, or any OpenAI-compatible endpoint); everything else runs
