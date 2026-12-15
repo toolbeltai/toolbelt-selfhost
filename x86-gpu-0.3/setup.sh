@@ -5,8 +5,8 @@
 #   ./setup.sh               # checks Kinetica, starts Ollama on the GPU with the models, starts Toolbelt
 #   ./smoke.sh               # proves it end to end
 #
-# Writes (once; delete one to have it written again): toolbelt.config.json, secrets/kinetica.json, server.env (the
-# licence key from licence.key). Nothing changes in your Kinetica's configuration: Toolbelt signs in as KINETICA_USER.
+# Writes once (delete one to have it written again): toolbelt.config.json, secrets/kinetica.json. Writes on every run:
+# server.env (the licence key from licence.key, the model key from LLM_API_KEY). Nothing changes in your Kinetica's configuration: Toolbelt signs in as KINETICA_USER.
 # Offline: load the bundle first (../lib/offline-load.sh); then nothing here reaches the internet.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -238,7 +238,8 @@ if [ -n "${KINETICA_HANDSHAKE_KEY:-}" ]; then echo "   sign-in: Kinetica logins 
 # server.env: the licence key (licence.key beside this file) and a model key other than Ollama's placeholder.
 {
   [ -s licence.key ] && echo "TOOLBELT_LICENSE_KEY=$(tr -d ' \r\n' < licence.key)"
-  [ -n "${LLM_API_KEY:-}" ] && [ "${LLM_API_KEY}" != ollama ] && echo "TOOLBELT_MODEL_API_KEY=${LLM_API_KEY}"
+  key="${TOOLBELT_MODEL_API_KEY:-${LLM_API_KEY:-}}"
+  [ -n "$key" ] && [ "$key" != ollama ] && echo "TOOLBELT_MODEL_API_KEY=${key}"
   true
 } > server.env
 chmod 600 server.env

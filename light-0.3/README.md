@@ -1,5 +1,7 @@
 # Toolbelt 0.3 light: any CPU box, hosted models
 
+Installs Toolbelt 0.3.44, the current release.
+
 Toolbelt on one machine with Docker and no GPU: the web console and API, the agent (MCP) endpoint, document parsing,
 the knowledge-graph extractor and a Postgres 18 database (pgvector + PostGIS) for your data. The chat and embedding
 models are hosted: Toolbelt-hosted inference, or any OpenAI-compatible endpoint. The quickest way to try Toolbelt

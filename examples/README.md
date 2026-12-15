@@ -14,6 +14,9 @@ Small Python scripts that run against a self-hosted Toolbelt. They use aircraft 
 
 ## Setup
 
+The setup below is for a Toolbelt 0.2 install (the `x86-gpu` folder). On Toolbelt 0.3 the MCP address and a token
+come from the web console (Connect) instead of the `curl` calls below.
+
 ```sh
 sudo apt-get install -y python3-venv          # Ubuntu doesn't always ship it
 python3 -m venv ~/tb-venv && . ~/tb-venv/bin/activate
